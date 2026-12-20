@@ -113,7 +113,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "image.place",
             "Place image",
-            "{data (base64) | path, x?, y?, width?, height?, drag? ([x, y] where a drag from x, y ended: the image takes the box the drag spans at its proportions, in place of width and height), parent?, name? (default Image), target? (an existing layer: the image is added on top of its fills instead of making a layer), mode? (fill|fit|crop|tile)} → {id, image, width, height, imageProfile (its embedded colour profile; null: taken as sRGB)}",
+            "{data (base64) | path, x?, y?, width?, height?, drag? ([x, y] where a drag from x, y ended: the image takes the box the drag spans at its proportions, in place of width and height), parent?, name? (default Image), regionQuality? (1-100), target? (an existing layer: the image is added on top of its fills instead of making a layer), mode? (fill|fit|crop|tile)} → {id, image, width, height, imageProfile (its embedded colour profile; null: taken as sRGB)}",
             true,
             place_image
         ),
@@ -741,6 +741,9 @@ pub fn place_image(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let name = string(p, "name").unwrap_or_else(|| "Image".into());
     let mut node = Node::new(nid, NodeKind::Rectangle, name, w, h);
+    if let Some(q) = p.get("regionQuality").and_then(Value::as_u64).filter(|q| (1..=100).contains(q)) {
+        node.plugin_data.insert("figme.regionQuality".into(), q.to_string());
+    }
     node.transform = figcraft_geom::Affine::translate((at.x, at.y));
     node.fills = vec![Paint::image(hash.clone(), mode)];
     doc.insert(node, parent, None)?;

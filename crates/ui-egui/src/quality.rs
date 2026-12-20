@@ -76,22 +76,24 @@ pub fn input(app: &mut FigApp, ui: &Ui, resp: &egui::Response) -> bool {
 fn filtered(src: &figcraft_render::Pixmap, q: u32, grain: u32) -> Option<figcraft_render::Pixmap> {
     let (w, h) = (src.width(), src.height());
     let mut dst = figcraft_render::Pixmap::new(w, h)?;
-    let scale = q as f32 / 100.;
-    let small = image::imageops::resize(
-        &image::RgbaImage::from_raw(w, h, src.data().to_vec())?,
-        ((w as f32 * scale).round() as u32).max(1),
-        ((h as f32 * scale).round() as u32).max(1),
-        image::imageops::FilterType::Triangle,
-    );
-    let full = image::imageops::resize(&small, w, h, image::imageops::FilterType::Triangle);
-    let mut seed = 12345u32;
-    for (p, v) in dst.data_mut().chunks_exact_mut(4).zip(full.pixels()) {
-        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        let delta = ((seed >> 24) as i32 - 128) * grain as i32 * v[3] as i32 / (128 * 255);
-        for i in 0..3 {
-            p[i] = (v[i] as i32 + delta).clamp(0, v[3] as i32) as u8;
+    let mut rgb = Vec::with_capacity(w as usize * h as usize * 3);
+    for px in src.data().chunks_exact(4) {
+        let a = u32::from(px[3]).max(1);
+        for c in &px[..3] {
+            rgb.push(((u32::from(*c) * 255 + a / 2) / a).min(255) as u8);
         }
-        p[3] = v[3];
+    }
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, q as u8).encode(&rgb, w, h, image::ExtendedColorType::Rgb8).ok()?;
+    let full = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).ok()?.into_rgb8();
+    let mut seed = 12345u32;
+    for ((p, v), src_px) in dst.data_mut().chunks_exact_mut(4).zip(full.pixels()).zip(src.data().chunks_exact(4)) {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let delta = ((seed >> 24) as i32 - 128) * grain as i32 / 128;
+        for i in 0..3 {
+            p[i] = (((v[i] as i32 + delta).clamp(0, 255) * src_px[3] as i32 + 127) / 255) as u8;
+        }
+        p[3] = src_px[3];
     }
     Some(dst)
 }
@@ -141,7 +143,7 @@ pub fn preview(app: &mut FigApp, ui: &Ui) {
                 && let Ok(png) = figcraft_render::encode_png(&out)
             {
                 let data = base64::engine::general_purpose::STANDARD.encode(png);
-                app.run("image.place", json!({"data":data,"name":title(),"x":r.x0,"y":r.y0,"width":r.width(),"height":r.height()}));
+                app.run("image.place", json!({"data":data,"name":format!("区域{}%画质",state.quality),"regionQuality":state.quality,"x":r.x0,"y":r.y0,"width":r.width(),"height":r.height()}));
                 return;
             }
             let img = egui::ColorImage::from_rgba_premultiplied([out.width() as usize, out.height() as usize], out.data());

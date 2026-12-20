@@ -32,6 +32,7 @@ pub fn op_icon(op: figcraft_doc::BoolOp) -> Icon {
 
 pub fn node_icon(doc: &Document, id: NodeId) -> Icon {
     let Some(n) = doc.node(id) else { return Icon::Rectangle };
+    if n.plugin_data.contains_key("figme.regionQuality") { return Icon::CrackedImage; }
     // An operand combining by an operation other than its group's shows that operation.
     if let Some(op) = figcraft_engine::booleans::distinct_op(doc, id) {
         return op_icon(op);

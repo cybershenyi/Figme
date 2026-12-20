@@ -499,7 +499,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "fill.add",
             "Add fill",
-            "{ids?, paint? | color? (default #D9D9D9 or white for frames), replace? (true: it replaces every fill), regions? (a vector's regions by index: their own fills, as the regions selected in edit mode)}",
+            "{ids?, paint? | color? (default #FF0000), replace? (true: it replaces every fill), regions? (a vector's regions by index: their own fills, as the regions selected in edit mode)}",
             true,
             |s, p| paint_list(s, p, true, true)
         ),

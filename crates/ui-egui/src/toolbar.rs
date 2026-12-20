@@ -327,7 +327,7 @@ fn main_toolbar(app: &mut FigApp, ui: &mut Ui, canvas: Rect, t: &Tokens, groups:
         }
     } else {
         let button = row.place(Rect::from_center_size(pos2(x + TOOL_CELL / 2., cy), vec2(TOOL_CELL, TOOL_CELL)));
-        if tool_cell(ui, t, button, "region_quality", Icon::Image, app.ui.quality.is_some(), crate::quality::title()).clicked() {
+        if tool_cell(ui, t, button, "region_quality", Icon::CrackedImage, app.ui.quality.is_some(), crate::quality::title()).clicked() {
             crate::quality::toggle(app);
         }
         x += TOOL_CELL + GAP;

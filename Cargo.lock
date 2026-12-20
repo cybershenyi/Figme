@@ -3115,7 +3115,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "arboard",
  "chrono",
@@ -3169,7 +3169,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-agent"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "base64 0.22.1",
  "figcraft-color",
@@ -3189,7 +3189,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-cli"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "clap",
  "clap_complete",
@@ -3211,7 +3211,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-collab"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3229,7 +3229,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-collab-net"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "base64 0.22.1",
  "figcraft-collab",
@@ -3255,7 +3255,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-color"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "kurbo",
  "moxcms",
@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-doc"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "figcraft-color",
  "figcraft-geom",
@@ -3280,7 +3280,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-engine"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3328,7 +3328,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-format"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "craft-audio",
  "craft-color",
@@ -3362,7 +3362,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-geom"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "kurbo",
  "serde",
@@ -3370,7 +3370,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-layout"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "figcraft-doc",
  "figcraft-geom",
@@ -3378,7 +3378,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-mcp"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "base64 0.22.1",
  "craft-automation",
@@ -3397,7 +3397,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-pathops"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "figcraft-doc",
  "figcraft-geom",
@@ -3406,7 +3406,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-pdf"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "craft-pdf",
  "figcraft-color",
@@ -3426,7 +3426,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-plugin"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "figcraft-color",
  "serde",
@@ -3439,7 +3439,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-render"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "craft-gif",
  "craft-image-codecs",
@@ -3460,7 +3460,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-server"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "chrono",
  "crc32fast",
@@ -3485,7 +3485,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-svg"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "base64 0.22.1",
  "craft-image-codecs",
@@ -3504,7 +3504,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-text"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "core-text",
  "craft-font-catalog",
@@ -3523,7 +3523,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-ui-egui"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "base64 0.22.1",
  "brotli 9.1.3",
@@ -3562,7 +3562,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-vectordrawable"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "craft-vectordrawable",
  "figcraft-color",
@@ -3577,7 +3577,7 @@ dependencies = [
 
 [[package]]
 name = "figcraft-web"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "base64 0.22.1",
  "craft-web-api",
@@ -10079,7 +10079,7 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xtask"
-version = "0.21.10"
+version = "0.21.11"
 dependencies = [
  "base64 0.22.1",
  "figcraft-engine",

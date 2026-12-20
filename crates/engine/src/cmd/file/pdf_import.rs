@@ -394,6 +394,8 @@ impl<'a> Device<'a> for Page {
                             "黑体" | "SimHei,Regular" => "SimHei",
                             _ => name,
                         };
+                        let canonical = name.strip_prefix(".PingFang-SC-").map(|style| format!("PingFangSC-{style}"));
+                        let name = canonical.as_deref().unwrap_or(name);
                         let family = name.split('-').next().unwrap_or(name).trim_end_matches("PSMT").trim_end_matches("PS");
                         let family = figcraft_text::fontdb::postscript_face(name)
                             .map(|f| f.0)
@@ -408,7 +410,14 @@ impl<'a> Device<'a> for Page {
                             self.substitutes.insert(o.font_cache_key(), name.chars().take(80).collect());
                             "Noto Sans CJK SC".to_string()
                         };
-                        let weight = data.as_ref().and_then(|f| f.weight).unwrap_or(400);
+                        let weight = match name {
+                            "PingFangSC-Thin" => 200,
+                            "PingFangSC-Ultralight" => 100,
+                            "PingFangSC-Light" => 300,
+                            "PingFangSC-Medium" => 500,
+                            "PingFangSC-Semibold" => 600,
+                            _ => data.as_ref().and_then(|f| f.weight).unwrap_or(400),
+                        };
                         let style = if data.as_ref().is_some_and(|f| f.is_italic) { "italic" } else { "normal" };
                         format!(r#"font-family="{}" font-weight="{weight}" font-style="{style}""#, xml(&family))
                     });

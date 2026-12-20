@@ -571,7 +571,7 @@ pub(crate) fn paints(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeI
                     Some(PaintKind::Gradient(g)) => {
                         params["paint"] = json!(Paint::gradient(figcraft_color::Gradient::default_for(g.kind, figcraft_color::Color::BLACK)));
                     }
-                    _ => params["color"] = json!("#FF0000"),
+                    _ => params["paint"] = json!(Paint::solid(figcraft_color::Color::from_rgb8_const(255, 0, 0))),
                 }
             }
             if app.run(if fills { "fill.add" } else { "stroke.add" }, params).is_some() {

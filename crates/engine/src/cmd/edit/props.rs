@@ -510,7 +510,7 @@ pub(super) fn paint_list(s: &mut Session, p: &Value, fills: bool, add: bool) -> 
                     if replace {
                         list.clear();
                     }
-                    list.push(paint.clone().unwrap_or_else(|| figcraft_color::Paint::solid(figcraft_color::Color::DEFAULT_SHAPE)));
+                    list.push(paint.clone().unwrap_or_else(|| figcraft_color::Paint::solid(figcraft_color::Color::from_rgb8_const(255, 0, 0))));
                 } else {
                     let idx = index.unwrap_or(list.len().saturating_sub(1));
                     if idx < list.len() {
@@ -523,8 +523,6 @@ pub(super) fn paint_list(s: &mut Session, p: &Value, fills: bool, add: bool) -> 
         return ok();
     }
     let doc = s.doc_mut()?;
-    // A replacing default is the first layer's, so every layer shares the one paint.
-    let first_frame = ids.first().and_then(|i| doc.node(*i)).is_some_and(|n| n.kind.is_frame_like());
     for i in ids {
         let n = doc.get_mut(i)?;
         // A removal that names no paint among the rows shown changes nothing, the characters' own
@@ -544,13 +542,11 @@ pub(super) fn paint_list(s: &mut Session, p: &Value, fills: bool, add: bool) -> 
             // The replaced paints' bindings go with them.
             crate::cmd::lists::remap_list_bindings(n, kind, |_| None);
         }
-        let frameish = if replace { first_frame } else { n.kind.is_frame_like() };
         let list = if fills { &mut n.fills } else { &mut n.strokes };
         if add {
             let paint = match get(p, "paint").or_else(|| get(p, "color")) {
                 Some(v) => paint_of(v).ok_or_else(|| bad(cmd, "invalid paint"))?,
-                None if fills && frameish => figcraft_color::Paint::solid(figcraft_color::Color::WHITE),
-                None if fills => figcraft_color::Paint::solid(figcraft_color::Color::DEFAULT_SHAPE),
+                None if fills => figcraft_color::Paint::solid(figcraft_color::Color::from_rgb8_const(255, 0, 0)),
                 None => figcraft_color::Paint::solid(figcraft_color::Color::BLACK),
             };
             if replace {
@@ -622,7 +618,7 @@ fn paint_set_in(s: &mut Session, p: &Value, fills: bool, to_regions: bool) -> Re
             let (nw, nh) = s.doc().ok().and_then(|d| d.node(id)).map_or((100.0, 100.0), |n| (n.width, n.height));
             edit_region_fills(s.doc_mut()?, id, &regions, |list| {
                 if list.is_empty() {
-                    list.push(figcraft_color::Paint::solid(figcraft_color::Color::DEFAULT_SHAPE));
+                    list.push(figcraft_color::Paint::solid(figcraft_color::Color::from_rgb8_const(255, 0, 0)));
                 }
                 let at = idx.unwrap_or(list.len().saturating_sub(1));
                 let Some(slot) = list.get_mut(at) else { return Err(bad(cmd, format!("no paint at index {at}"))) };
@@ -670,7 +666,7 @@ fn paint_set_in(s: &mut Session, p: &Value, fills: bool, to_regions: bool) -> Re
         let list = if fills { &mut n.fills } else { &mut n.strokes };
         let at = idx.unwrap_or(list.len().saturating_sub(1));
         if list.is_empty() {
-            list.push(figcraft_color::Paint::solid(if fills { figcraft_color::Color::DEFAULT_SHAPE } else { figcraft_color::Color::BLACK }));
+            list.push(figcraft_color::Paint::solid(if fills { figcraft_color::Color::from_rgb8_const(255, 0, 0) } else { figcraft_color::Color::BLACK }));
         }
         let Some(slot) = list.get_mut(at) else { return Err(bad(cmd, format!("no paint at index {at}"))) };
         let old = slot.clone();
