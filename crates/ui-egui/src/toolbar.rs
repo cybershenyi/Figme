@@ -301,6 +301,13 @@ fn main_width(groups: &[Group], board: bool) -> f32 {
 /// Draw · Design · Prototype · Animation · Inspect mode switcher (on a board, its two buttons).
 fn main_toolbar(app: &mut FigApp, ui: &mut Ui, canvas: Rect, t: &Tokens, groups: &'static [Group], board: bool) {
     crate::quality::preview(app, ui);
+    if let Ok(ds) = app.session.ds()
+        && let Some(key) = ds.align_key
+        && let Some(r) = ds.doc.world_bounds(key)
+    {
+        let bounds = Rect::from_two_pos(app.to_screen(r.x0, r.y0), app.to_screen(r.x1, r.y1));
+        ui.painter().with_clip_rect(canvas).rect_stroke(bounds, 0, egui::Stroke::new(3.0, t.accent), egui::StrokeKind::Outside);
+    }
     let width = main_width(groups, board);
     let rect = pill(ui, &mut app.ui.nav, canvas, width, t);
     let row = Row::new(app, rect);

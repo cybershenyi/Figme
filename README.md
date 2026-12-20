@@ -4,6 +4,7 @@ Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌�
 
 ## 0.21.11 这次改了什么
 
+- **关键对象对齐，操作照搬 Illustrator**　多选图层后，在画布上再单击其中一个，粗框就会标出基准层。点对齐时，基准层原地不动，其他图层向它对齐。再点一次取消，也可以直接点另一个图层切换基准。
 - **新增填充**　点击「填充」旁的加号，纯色默认使用 100% 不透明的大红色 #FF0000。图片填充直接打开选图窗口，渐变填充使用同类默认渐变。
 - **PDF 导入**　改进中文字体子集和苹方字体识别，合并相邻的同类提示。普通页面省去「PDF 可见区域」画框，需要裁切时仍保留。部分字形仍会保留为轮廓。
 - **区域画质**　点击底部裂纹图标，框选区域并调整压缩质量，确认后在原位置生成独立位图层。图层按设置命名，例如「区域70%画质」，原图层保留。
@@ -67,8 +68,8 @@ Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌�
 
 ## 下载
 
-- **[Mac 0.21.10（Apple 芯片）](https://github.com/cybershenyi/Figme/releases/download/v0.21.10/Figme-macOS-arm64.zip)**　解压后打开 `Figme.app`。使用 Developer ID 签名，已通过 Apple 公证并装订票据。
-- **[Windows 0.21.10（x64）](https://github.com/cybershenyi/Figme/releases/download/v0.21.10/Figme-Windows-x64.zip)**　完整解压后运行 `Figme.exe`。Windows 版未签名。
+- **[Mac 0.21.11（Apple 芯片）](https://github.com/cybershenyi/Figme/releases/download/v0.21.11/Figme-macOS-arm64.zip)**　解压后打开 `Figme.app`。使用 Developer ID 签名，已通过 Apple 公证并装订票据。
+- **[Windows 0.21.11（x64）](https://github.com/cybershenyi/Figme/releases/download/v0.21.11/Figme-Windows-x64.zip)**　完整解压后运行 `Figme.exe`。Windows 版未签名。
 
 [查看更新日志和历史版本](https://github.com/cybershenyi/Figme/releases)
 

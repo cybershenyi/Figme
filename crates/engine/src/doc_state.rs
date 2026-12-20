@@ -220,6 +220,8 @@ pub struct Preedit {
 pub struct DocState {
     /// Destination of a click on empty frame space. Never serialized or selected.
     pub(crate) paste_frame: Option<NodeId>,
+    /// Temporary alignment reference for a multi-selection.
+    pub align_key: Option<NodeId>,
     pub doc: Arc<Document>,
     pub selection: Vec<NodeId>,
     pub page: NodeId,
@@ -331,6 +333,7 @@ impl DocState {
         let doc = Arc::new(doc);
         let mut st = Self {
             paste_frame: None,
+            align_key: None,
             checkpoint: None,
             saved_doc: doc.clone(),
             doc,
@@ -657,6 +660,9 @@ impl DocState {
         self.selection.retain(|id| doc.contains(*id) && doc.page_of(*id) == Some(page) && *id != page);
         let mut seen = BTreeSet::new();
         self.selection.retain(|id| seen.insert(*id));
+        if self.selection.len() < 2 || self.align_key.is_some_and(|k| !seen.contains(&k)) {
+            self.align_key = None;
+        }
         if let Some(te) = &self.text_edit
             && !doc.contains(te.id)
         {

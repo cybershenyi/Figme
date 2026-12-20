@@ -100,6 +100,9 @@ impl Session {
         let Ok(ds) = self.ds_mut() else { return };
         ds.paste_frame = None;
         let moved = ds.selection != ids;
+        if moved {
+            ds.align_key = None;
+        }
         ds.selection = ids;
         ds.clean_selection();
         ds.revision += 1;

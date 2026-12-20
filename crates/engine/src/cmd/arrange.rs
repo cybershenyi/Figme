@@ -226,11 +226,19 @@ fn align(s: &mut Session, p: &Value, a: Al) -> Result<Value> {
         return r;
     }
     let ids = req_targets("align", s, p)?;
+    let key = s.ds()?.align_key.filter(|_| {
+        let selected = s.selection();
+        ids.len() == selected.len() && ids.iter().all(|id| selected.contains(id))
+    });
     let doc = s.doc_mut()?;
     let ids = roots(doc, &ids);
     // Targets are taken before anything moves: moving a layer resizes a group around it.
     let targets: Vec<(NodeId, Rect)> = if boolean(p, "perParent") == Some(true) {
         ids.iter().filter_map(|&i| Some((i, parent_target(doc, i)?))).collect()
+    } else if let Some(key) = key.filter(|k| ids.len() > 1 && ids.contains(k))
+        && let Some(target) = doc.world_bounds(key)
+    {
+        ids.iter().copied().filter(|&i| i != key).map(|i| (i, target)).collect()
     } else {
         let Some(target) = align_target(doc, &ids) else { return ok() };
         ids.iter().map(|&i| (i, target)).collect()

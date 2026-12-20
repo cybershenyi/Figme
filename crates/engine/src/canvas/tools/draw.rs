@@ -254,6 +254,13 @@ impl Session {
                         // inside a selected one, selects just it.
                         let doc = self.doc()?.clone();
                         let sel = self.selection();
+                        if sel.len() > 1 && !(ev.shift || ev.cmd || duplicate)
+                            && let Some(key) = sel.iter().copied().find(|&i| i == k || doc.is_ancestor(i, k))
+                        {
+                            let ds = self.ds_mut()?;
+                            ds.align_key = (ds.align_key != Some(key)).then_some(key);
+                            return Ok(());
+                        }
                         if sel.as_slice() != [k] && (sel.contains(&k) || sel.iter().any(|s| doc.is_ancestor(*s, k))) {
                             self.set_selection(vec![k]);
                         }

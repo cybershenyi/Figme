@@ -63,7 +63,7 @@ fn pressing_a_rotated_frames_label_selects_and_drags_the_frame() {
 }
 
 #[test]
-fn a_click_on_a_selected_frames_label_selects_only_it() {
+fn a_click_on_a_selected_frames_label_sets_alignment_key() {
     let (mut s, f, q) = setup();
     let other = id_of(&ex(&mut s, "shape.rectangle", json!({"x": 500, "y": 500, "width": 40, "height": 40}))["id"]).unwrap();
     ex(&mut s, "select.set", json!({"ids": [f, other]}));
@@ -74,7 +74,12 @@ fn a_click_on_a_selected_frames_label_selects_only_it() {
     assert_eq!(label_at(s.doc().unwrap(), s.page().unwrap(), &s.tool.labels, p), Some(f), "the point is on the label");
     s.pointer(&ev(PointerKind::Down, p)).unwrap();
     s.pointer(&ev(PointerKind::Up, p)).unwrap();
-    assert_eq!(s.selection(), vec![f], "the label outside the bounds still narrows the selection to its frame");
+    assert_eq!(s.selection(), vec![f, other]);
+    assert_eq!(s.ds().unwrap().align_key, Some(f));
+    let before = s.doc().unwrap().world_bounds(f).unwrap();
+    ex(&mut s, "align.right", json!({}));
+    assert_eq!(s.doc().unwrap().world_bounds(f).unwrap(), before);
+    assert!((s.doc().unwrap().world_bounds(other).unwrap().x1 - before.x1).abs() < 0.001);
 }
 
 #[test]
