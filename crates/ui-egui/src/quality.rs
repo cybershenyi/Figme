@@ -1,0 +1,153 @@
+use crate::FigApp;
+use base64::Engine as _;
+use egui::{Color32, Pos2, Rect, Ui};
+use figcraft_doc::{NodeId, geom};
+use serde_json::json;
+
+fn label(zh: &'static str, en: &'static str) -> &'static str {
+    if crate::i18n::current_code().starts_with("zh") { zh } else { en }
+}
+pub fn title() -> &'static str {
+    label("区域画质", "Region quality")
+}
+pub(crate) struct Region {
+    target: (u64, NodeId, u64),
+    start: Option<Pos2>,
+    bounds: Option<geom::Rect>,
+    source: Option<figcraft_render::Pixmap>,
+    texture: Option<egui::TextureHandle>,
+    quality: u32,
+    grain: u32,
+    original: bool,
+}
+fn target(app: &FigApp) -> Option<(u64, NodeId, u64)> {
+    let ds = app.session.ds().ok()?;
+    Some((ds.uid, app.session.page().ok()?, ds.revision))
+}
+pub fn toggle(app: &mut FigApp) {
+    if app.ui.quality.take().is_none() {
+        app.ui.quality = target(app).map(|target| Region {
+            target,
+            start: None,
+            bounds: None,
+            source: None,
+            texture: None,
+            quality: 70,
+            grain: 0,
+            original: false,
+        });
+    }
+}
+pub fn input(app: &mut FigApp, ui: &Ui, resp: &egui::Response) -> bool {
+    let Some(mut state) = app.ui.quality.take() else { return false };
+    if Some(state.target) != target(app) || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        return false;
+    }
+    let (pos, down, up) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.primary_released()));
+    if resp.hovered() || state.start.is_some() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+    if down && resp.hovered() {
+        state.start = pos;
+        state.texture = None;
+        state.source = None;
+        state.bounds = None;
+        state.original = false;
+    }
+    if let (Some(a), Some(b)) = (state.start, pos) {
+        let screen = Rect::from_two_pos(a, b).intersect(app.canvas.rect);
+        let area = geom::Rect::from_points(app.to_page(screen.min), app.to_page(screen.max)).round();
+        state.bounds = Some(area);
+        if up {
+            state.start = None;
+            if area.width() >= 1. && area.height() >= 1. && area.width().max(area.height()) <= 8192. && area.width() * area.height() <= 16000000. {
+                state.source = app.session.doc().ok().and_then(|d| figcraft_render::render_area(d, &d.node(state.target.1)?.children, area, 1.));
+            }
+            if state.source.is_none() {
+                app.toast(label("请重新框选较小的有效区域", "Select a smaller valid region").to_string());
+                state.bounds = None;
+            }
+        }
+    }
+    app.ui.quality = Some(state);
+    true
+}
+
+fn filtered(src: &figcraft_render::Pixmap, q: u32, grain: u32) -> Option<figcraft_render::Pixmap> {
+    let (w, h) = (src.width(), src.height());
+    let mut dst = figcraft_render::Pixmap::new(w, h)?;
+    let scale = q as f32 / 100.;
+    let small = image::imageops::resize(
+        &image::RgbaImage::from_raw(w, h, src.data().to_vec())?,
+        ((w as f32 * scale).round() as u32).max(1),
+        ((h as f32 * scale).round() as u32).max(1),
+        image::imageops::FilterType::Triangle,
+    );
+    let full = image::imageops::resize(&small, w, h, image::imageops::FilterType::Triangle);
+    let mut seed = 12345u32;
+    for (p, v) in dst.data_mut().chunks_exact_mut(4).zip(full.pixels()) {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let delta = ((seed >> 24) as i32 - 128) * grain as i32 * v[3] as i32 / (128 * 255);
+        for i in 0..3 {
+            p[i] = (v[i] as i32 + delta).clamp(0, v[3] as i32) as u8;
+        }
+        p[3] = v[3];
+    }
+    Some(dst)
+}
+pub fn preview(app: &mut FigApp, ui: &Ui) {
+    let Some(mut state) = app.ui.quality.take() else { return };
+    if Some(state.target) != target(app) {
+        return;
+    }
+    let mut apply = false;
+    let mut cancel = false;
+    let mut changed = false;
+    let ctx = ui.ctx();
+    let canvas = app.canvas.rect;
+    if let Some(r) = state.bounds {
+        let rect = Rect::from_two_pos(app.to_screen(r.x0, r.y0), app.to_screen(r.x1, r.y1));
+        let painter = ui.painter().with_clip_rect(canvas);
+        if !state.original
+            && let Some(tex) = &state.texture
+        {
+            painter.image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, egui::pos2(1., 1.)), Color32::WHITE);
+        }
+        painter.rect_stroke(rect, 0, egui::Stroke::new(1.5, crate::theme::Tokens::get(ctx).accent), egui::StrokeKind::Inside);
+    }
+    if let Some(src) = state.source.as_ref() {
+        egui::Window::new(title())
+            .id(egui::Id::unique("quality_preview"))
+            .default_pos(canvas.left_top() + egui::vec2(20., 20.))
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                changed |= ui.add(egui::Slider::new(&mut state.quality, 10..=100).text(label("画质", "Quality")).suffix("%")).changed();
+                changed |= ui.add(egui::Slider::new(&mut state.grain, 0..=40).text(label("颗粒", "Grain"))).changed();
+                ui.checkbox(&mut state.original, label("查看原图", "Show original"));
+                ui.horizontal(|ui| {
+                    cancel = ui.button(label("取消", "Cancel")).clicked();
+                    apply = ui.button(label("生成位图层", "Create bitmap")).clicked();
+                });
+            });
+        if cancel {
+            return;
+        }
+        if (changed || state.texture.is_none() || apply)
+            && let Some(out) = filtered(src, state.quality, state.grain)
+        {
+            if apply
+                && let Some(r) = state.bounds
+                && let Ok(png) = figcraft_render::encode_png(&out)
+            {
+                let data = base64::engine::general_purpose::STANDARD.encode(png);
+                app.run("image.place", json!({"data":data,"name":title(),"x":r.x0,"y":r.y0,"width":r.width(),"height":r.height()}));
+                return;
+            }
+            let img = egui::ColorImage::from_rgba_premultiplied([out.width() as usize, out.height() as usize], out.data());
+            state.texture = Some(ctx.load_texture("region-preview", img, egui::TextureOptions::LINEAR));
+            ctx.request_repaint();
+        }
+    }
+    app.ui.quality = Some(state);
+}

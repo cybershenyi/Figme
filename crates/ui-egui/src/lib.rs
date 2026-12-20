@@ -53,6 +53,7 @@ pub mod shortcuts;
 pub mod tabs;
 pub mod theme;
 pub mod toolbar;
+mod quality;
 pub mod ui_scale;
 pub mod view_only;
 pub mod widgets;
@@ -701,6 +702,7 @@ impl UiState {
 
 /// UI-only state (serialisable for `ui.inspect`).
 pub struct UiState {
+    pub(crate) quality: Option<quality::Region>,
     pub(crate) actions: actions::Panel,
     pub(crate) personal:Option<personal::Tool>,
     /// The widths asked for the side panels (a drag of their edge; [`fit_panels`] gives what a
@@ -1051,6 +1053,7 @@ impl Default for UiState {
             match_preview: false,
             variant_preview: Vec::new(),
             context_menu_shown: false,
+            quality: None,
             actions_rect: None,
             variables: None,
             about: false,

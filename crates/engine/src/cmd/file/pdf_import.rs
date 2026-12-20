@@ -114,10 +114,10 @@ impl Page {
         if !r.is_finite() {
             return;
         }
-        if let Some((prev, b)) = self.marks.last_mut()
-            && *prev == reason
-            && (b.y0 - r.y0).abs() < 1.5
-            && (r.x0 - b.x1).abs() < r.height().max(4.)
+        if let Some((_, b)) = self.marks.iter_mut().rev().take(24).find(|(why, b)| {
+            *why == reason && (b.center().y - r.center().y).abs() < 0.30 * b.height().max(r.height())
+                && (r.x0 - b.x1).max(b.x0 - r.x1) < 0.75 * r.height().max(4.)
+        })
         {
             *b = b.union(r);
             return;
@@ -556,6 +556,8 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
         let media = tx.transform_rect_bbox(page.media_box().to_kurbo());
         let (w, h) = page.render_dimensions();
         let (w, h) = (f64::from(w), f64::from(h));
+        // Compare the original boxes before rounding near-A4 sizes for display.
+        let cropped = (media.width() - w).abs() > 0.01 || (media.height() - h).abs() > 0.01;
         let (w, h) = if (w - 595.).abs() < 1. && (h - 842.).abs() < 1. {
             (595., 842.)
         } else if (h - 595.).abs() < 1. && (w - 842.).abs() < 1. {
@@ -642,7 +644,7 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
         if !(0.1..=100000.).contains(&mw) || !(0.1..=100000.).contains(&mh) {
             return Err(err("纸张范围无效".into()));
         }
-        let cropped = (mw - w).abs() > 0.01 || (mh - h).abs() > 0.01;
+
         let fit = s.prefs.pdf_fit_a4;
         let (pw, ph) = if fit {
             (595., 842.)
@@ -652,7 +654,23 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
             (w, h)
         };
         let k = if fit { (pw / mw).min(ph / mh) } else { 1. };
-        let sheet = if cropped || fit {
+        let mut offset = (0., 0.);
+        let sheet = if !cropped && fit {
+            crate::cmd::arrange::scale_node(&mut doc, id, k)?;
+            offset = ((pw - mw * k) * 0.5, (ph - mh * k) * 0.5);
+            let children = doc.node(id).unwrap().children.clone();
+            for child in children {
+                if let Some(n) = doc.node_mut(child) {
+                    n.transform = Affine::translate(offset) * n.transform;
+                }
+            }
+            if let Some(n) = doc.node_mut(id) {
+                n.width = pw;
+                n.height = ph;
+                n.transform = Affine::translate((x,y));
+            }
+            id
+        } else if cropped {
             let frame = doc.create(parent, NodeKind::Frame, &name, x, y, pw, ph).map_err(|e| err(e.to_string()))?;
             doc.reparent(id, frame, None).map_err(|e| err(e.to_string()))?;
             crate::cmd::arrange::scale_node(&mut doc, id, k)?;
@@ -677,7 +695,7 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
                 continue;
             }
             let note = format!("第 {} 页 · ({:.0}, {:.0}) · {reason}", i + 1, r.x0, r.y0);
-            locations.push(json!([note, id.0, r.x0 * k, r.y0 * k, r.x1 * k, r.y1 * k]));
+            locations.push(json!([note, id.0, r.x0 * k + offset.0, r.y0 * k + offset.1, r.x1 * k + offset.0, r.y1 * k + offset.1]));
             warnings.push(note);
         }
         ids.push(sheet);

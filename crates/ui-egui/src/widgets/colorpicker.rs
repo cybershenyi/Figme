@@ -927,6 +927,15 @@ pub(crate) fn image_drop_target(app: &FigApp, ctx: &egui::Context) -> Option<(Re
 }
 
 /// The bytes of a picked `file`: its `path`, or its base64 `data` where there are no paths.
+pub(crate) fn pick_extra_fill(app: &mut FigApp, ids: Vec<NodeId>) {
+    app.pick_file(tr("Choose image"), &IMAGE_FILES, true, move |app, file| {
+        let Some(bytes) = picked_bytes(&file) else { return };
+        if let Some(hash) = add_picked_image(app, bytes) {
+            app.run("fill.add", serde_json::json!({"ids": ids, "paint": Paint::image(hash, ImageScaleMode::Fill)}));
+        }
+    });
+}
+
 fn picked_bytes(file: &serde_json::Value) -> Option<Vec<u8>> {
     use base64::Engine as _;
     match file["path"].as_str() {

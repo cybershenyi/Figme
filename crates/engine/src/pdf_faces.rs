@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::Arc};
 
 const PREFIX: &str = "figme.pdf.";
-const MAX: usize = 180 * 1024;
+const MAX: usize = 768 * 1024;
 
 pub(crate) struct Subset {
     pub face: Arc<Face>,
@@ -58,7 +58,7 @@ pub(crate) fn save(doc: &mut Document, face: &Face) {
 pub(crate) fn restore(doc: &Document) {
     for (key, chunks) in doc.plugin_data.iter().filter(|(k, _)| k.starts_with(PREFIX)).take(128) {
         let name = &key[PREFIX.len()..];
-        if fontdb::has_family(name) || chunks.len() > 5 {
+        if fontdb::has_family(name) || chunks.len() > MAX.div_ceil(45000) {
             continue;
         }
         let mut bytes = Vec::new();

@@ -293,13 +293,14 @@ fn main_width(groups: &[Group], board: bool) -> f32 {
     let tools: f32 = groups.iter().map(|g| TOOL_CELL + if g.has_flyout() { FLYOUT_GAP + FLYOUT_W } else { 0.0 }).sum();
     // The end, and the gaps that aren't a group's own: after Actions (and between a board's two
     // buttons, which the end counts as one item).
-    let (end, gaps) = if board { (2.0 * TOOL_CELL, 2.0) } else { (5.0 * TOOL_CELL, 1.0) };
+    let (end, gaps) = if board { (2.0 * TOOL_CELL, 2.0) } else { (6.0 * TOOL_CELL, 2.0) };
     PAD * 2.0 + tools + (groups.len() as f32 + gaps) * GAP + TOOL_CELL + end
 }
 
 /// The main toolbar pill: the tool groups with their flyouts, Actions, then the
 /// Draw · Design · Prototype · Animation · Inspect mode switcher (on a board, its two buttons).
 fn main_toolbar(app: &mut FigApp, ui: &mut Ui, canvas: Rect, t: &Tokens, groups: &'static [Group], board: bool) {
+    crate::quality::preview(app, ui);
     let width = main_width(groups, board);
     let rect = pill(ui, &mut app.ui.nav, canvas, width, t);
     let row = Row::new(app, rect);
@@ -325,6 +326,11 @@ fn main_toolbar(app: &mut FigApp, ui: &mut Ui, canvas: Rect, t: &Tokens, groups:
             app.run("view.design", json!({}));
         }
     } else {
+        let button = row.place(Rect::from_center_size(pos2(x + TOOL_CELL / 2., cy), vec2(TOOL_CELL, TOOL_CELL)));
+        if tool_cell(ui, t, button, "region_quality", Icon::Image, app.ui.quality.is_some(), crate::quality::title()).clicked() {
+            crate::quality::toggle(app);
+        }
+        x += TOOL_CELL + GAP;
         mode_switcher(app, ui, x, cy, row, t);
     }
     ui.set_clip_rect(outer_clip);

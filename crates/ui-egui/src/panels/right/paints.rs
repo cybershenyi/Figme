@@ -561,7 +561,20 @@ pub(crate) fn paints(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeI
         if buttons.get(i).is_some_and(|(icon, _)| *icon == Icon::Plus) {
             // The new paint goes on top and its picker opens; on a mixed selection it replaces every
             // layer's paints, so the one paint they then share is edited across them all (#2973).
-            if app.run(if fills { "fill.add" } else { "stroke.add" }, json!({"ids": ids, "replace": list.is_none()})).is_some() {
+            let mut params = json!({"ids": ids, "replace": list.is_none()});
+            if fills {
+                match list.as_ref().and_then(|l| l.last()).map(|p| &p.kind) {
+                    Some(PaintKind::Image(_)) => {
+                        crate::colorpicker::pick_extra_fill(app, ids.clone());
+                        return;
+                    }
+                    Some(PaintKind::Gradient(g)) => {
+                        params["paint"] = json!(Paint::gradient(figcraft_color::Gradient::default_for(g.kind, figcraft_color::Color::BLACK)));
+                    }
+                    _ => params["color"] = json!("#FF0000"),
+                }
+            }
+            if app.run(if fills { "fill.add" } else { "stroke.add" }, params).is_some() {
                 let index = list.as_ref().map_or(0, |l| l.len());
                 app.open_picker(crate::colorpicker::PickerTarget::Paint { fills, index, ids: ids.clone() }, Some(header.rect));
             }
