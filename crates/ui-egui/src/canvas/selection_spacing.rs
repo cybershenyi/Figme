@@ -421,7 +421,7 @@ pub fn input(app: &mut FigApp, ctx: &egui::Context, pos: Option<Pos2>, hovered: 
         });
         if !down {
             // A plain press on a reorder ring that didn't become a drag is a click on that layer:
-            // the selection narrows to it, as a click on the canvas would. The press's modifiers
+            // it toggles the alignment reference, as a click on the canvas would. The press's modifiers
             // decide (letting Shift go before the release doesn't make it a plain click), and a
             // release away from where it pressed (outside the canvas, say) ends a drag, not a click.
             // A Shift-click marks or unmarks the layer instead, keeping the selection.
@@ -432,8 +432,12 @@ pub fn input(app: &mut FigApp, ctx: &egui::Context, pos: Option<Pos2>, hovered: 
             };
             let _ = app.session.commit_interaction();
             ctx.data_mut(|d| d.remove::<Drag>(drag_id()));
-            if let Some(id) = clicked {
-                app.session.set_selection(vec![id]);
+            if let Some(id) = clicked
+                && let Ok(ds) = app.session.ds_mut()
+                && ds.selection.len() > 1 && ds.selection.contains(&id)
+            {
+                ds.align_key = (ds.align_key != Some(id)).then_some(id);
+                ds.revision += 1;
             }
             if let Some(id) = toggled {
                 toggle_mark(app, ctx, id);
