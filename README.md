@@ -1,8 +1,6 @@
 # <img src="assets/app-icon/figcraft-256.png" width="48" height="48" align="absmiddle" alt="Figme 大鹅图标"> Figme
 
-Figme 是我从 [FigCraft](https://github.com/storytold/figcraft) 0.20.0 拉出来的分支，按自己的习惯改了改。
-
-起因很简单。我平时做完一组画板，想导出一份文字还能编辑的 PDF，得先把画板一张张导成 SVG，再用别的工具合并。来回折腾了不少次，干脆把这一步做到软件里了。
+Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌面设计工具，优化了界面、PDF 导入导出、画板编辑等多处细节，提升了对中文 PDF 的兼容性。还加入了类似 Photoshop 的动作录制与回放功能。
 
 ## 0.21.10 这次改了什么
 
