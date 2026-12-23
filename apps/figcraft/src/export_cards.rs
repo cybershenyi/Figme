@@ -82,7 +82,10 @@ pub fn show(ctx: &Context, frame: &eframe::Frame, app: &mut super::FigApp) {
     }
     cards.truncate(5);
     cards.retain(|c| c.expires > now);
+    let scale = if cfg!(windows) { ctx.pixels_per_point() } else { ctx.zoom_factor() };
+    let mut zones = Vec::new();
     if cards.is_empty() {
+        figme_native::sync(frame, &[], scale);
         return;
     }
     let mut dragfile = None;
@@ -101,6 +104,7 @@ pub fn show(ctx: &Context, frame: &eframe::Frame, app: &mut super::FigApp) {
                             let name = p.file_name().unwrap_or_default().to_string_lossy();
                             let ext = p.extension().unwrap_or_default().to_string_lossy().to_uppercase();
                             let (rect, preview_handle) = ui.allocate_exact_size(egui::vec2(72., 76.), Sense::click_and_drag());
+                            zones.push((preview_handle.rect, p.clone(), preview.map(|v| v.png.as_slice()).unwrap_or_default().to_vec()));
                             dragging = preview_handle.dragged_by(egui::PointerButton::Primary);
                             ui.painter().rect_filled(rect, 6., ui.visuals().faint_bg_color);
                             if let Some(t) = preview {
@@ -147,6 +151,7 @@ pub fn show(ctx: &Context, frame: &eframe::Frame, app: &mut super::FigApp) {
                                                 .sense(Sense::click_and_drag()),
                                         )
                                         .on_hover_text(name.as_ref());
+                                    zones.push((title_handle.rect, p.clone(), preview.map(|v| v.png.as_slice()).unwrap_or_default().to_vec()));
                                     dragging |= title_handle.dragged_by(egui::PointerButton::Primary);
                                     if ui.small_button("×").on_hover_text("关闭").clicked() {
                                         keep = false;
@@ -201,6 +206,12 @@ pub fn show(ctx: &Context, frame: &eframe::Frame, app: &mut super::FigApp) {
             .inner
         });
     });
+    let handles: Vec<_> = zones
+        .iter()
+        .filter(|(_, p, _)| cards.iter().any(|c| &c.path == p))
+        .map(|(r, p, b)| figme_native::Handle { rect: [r.min.x, r.min.y, r.max.x, r.max.y], file: p, icon: b })
+        .collect();
+    figme_native::sync(frame, &handles, scale);
     ctx.data_mut(|d| d.insert_temp(id, cards));
     if let Some((path, png, hotspot)) = dragfile {
         let icon = drag::Image::Raw(png.unwrap_or_else(|| include_bytes!("../../../assets/app-icon/figcraft-48.png").to_vec()));

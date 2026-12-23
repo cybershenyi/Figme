@@ -15,13 +15,13 @@ fn recent_families(ctx: &egui::Context) -> Vec<String> {
 }
 
 /// Remember a font family at the front of the recent list, removing an earlier
-/// case-insensitive match and keeping at most eight entries.
+/// case-insensitive match and keeping at most ten entries.
 pub(super) fn remember_family(ctx: &egui::Context, family: &str) {
     ctx.data_mut(|d| {
         let v = d.get_persisted_mut_or_default::<Vec<String>>(Id::unique(RECENT_KEY));
         v.retain(|f| !f.eq_ignore_ascii_case(family));
         v.insert(0, family.to_string());
-        v.truncate(8);
+        v.truncate(10);
     });
 }
 

@@ -2,7 +2,18 @@
 
 Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌面设计工具，优化了界面、PDF 导入导出、画板编辑等多处细节，提升了对中文 PDF 的兼容性。还加入了类似 Photoshop 的动作录制与回放功能。
 
-## 0.21.11 这次改了什么
+## 0.21.12 这次改了什么
+
+- **豆包火山 Plan**　在「位图修复 → AI 局部编辑」里选择火山 Plan 或按量 API。接口地址可以编辑、恢复默认，模型和密钥分别保存。套餐请求失败时不会自动改用按量计费。
+- **提示词默认留空**　打开工具就能直接输入。灰色提示不会发送，切换模型时也会保留正在写的内容。
+- **位图修复**　选中一张图片，点底部创可贴，框选或涂抹后在本地填充。也可以预览发送范围，再交给 OpenAI、豆包、千问、Gemini 或兼容接口编辑。返图可调边缘和深度融合，原图保留。
+- **导出文件拖放**　从浮窗的缩略图或文件名开始拖动时，尽量保持前面的聊天窗口可见。
+- **连续调整区域画质**　面板移到裂纹按钮旁，打开时仍能平移和缩放。框选下一处时自动生成上一处的位图层，点「取消」可放弃当前选区。
+- **最近字体和构建时间**　字体列表顶部保留最近使用的 10 款字体。欢迎页版本号下方显示构建时间。
+
+本地填充无需联网。AI 局部编辑会把预览里的选区及周边背景、蒙版和提示词发送给你选择的服务。发送前请核对地址和内容。豆包支持填写官方基址或完整图片生成地址，切换接口后请确认所用密钥。选择「保存到本机」后，密钥由系统钥匙串或凭据管理器保存。
+
+## 对齐、填充和 PDF
 
 - **关键对象对齐，操作照搬 Illustrator**　多选图层后，在画布上再单击其中一个，粗框就会标出基准层。点对齐时，基准层原地不动，其他图层向它对齐。再点一次取消，也可以直接点另一个图层切换基准。
 - **新增填充**　点击「填充」旁的加号，纯色默认使用 100% 不透明的大红色 #FF0000。图片填充直接打开选图窗口，渐变填充使用同类默认渐变。
@@ -68,8 +79,8 @@ Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌�
 
 ## 下载
 
-- **[Mac 0.21.11（Apple 芯片）](https://github.com/cybershenyi/Figme/releases/download/v0.21.11/Figme-macOS-arm64.zip)**　解压后打开 `Figme.app`。使用 Developer ID 签名，已通过 Apple 公证并装订票据。
-- **[Windows 0.21.11（x64）](https://github.com/cybershenyi/Figme/releases/download/v0.21.11/Figme-Windows-x64.zip)**　完整解压后运行 `Figme.exe`。Windows 版未签名。
+- **[Mac 0.21.12（Apple 芯片）](https://github.com/cybershenyi/Figme/releases/download/v0.21.12/Figme-macOS-arm64.zip)**　解压后打开 `Figme.app`。使用 Developer ID 签名，已通过 Apple 公证并装订票据。
+- **[Windows 0.21.12（x64）](https://github.com/cybershenyi/Figme/releases/download/v0.21.12/Figme-Windows-x64.zip)**　完整解压后运行 `Figme.exe`。Windows 版未签名。
 
 [查看更新日志和历史版本](https://github.com/cybershenyi/Figme/releases)
 

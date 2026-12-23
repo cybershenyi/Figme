@@ -11,7 +11,7 @@ pub fn title() -> &'static str {
     label("区域画质", "Region quality")
 }
 pub(crate) struct Region {
-    target: (u64, NodeId, u64),
+    target: (u64, NodeId),
     start: Option<Pos2>,
     bounds: Option<geom::Rect>,
     source: Option<figcraft_render::Pixmap>,
@@ -20,12 +20,17 @@ pub(crate) struct Region {
     grain: u32,
     original: bool,
 }
-fn target(app: &FigApp) -> Option<(u64, NodeId, u64)> {
+fn target(app: &FigApp) -> Option<(u64, NodeId)> {
     let ds = app.session.ds().ok()?;
-    Some((ds.uid, app.session.page().ok()?, ds.revision))
+    Some((ds.uid, app.session.page().ok()?))
 }
 pub fn toggle(app: &mut FigApp) {
-    if app.ui.quality.take().is_none() {
+    if app.ui.quality.is_some() {
+        finish(app);
+        return;
+    }
+    app.ui.repair = None;
+    {
         app.ui.quality = target(app).map(|target| Region {
             target,
             start: None,
@@ -40,7 +45,11 @@ pub fn toggle(app: &mut FigApp) {
 }
 pub fn input(app: &mut FigApp, ui: &Ui, resp: &egui::Response) -> bool {
     let Some(mut state) = app.ui.quality.take() else { return false };
-    if Some(state.target) != target(app) || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if Some(state.target) == target(app) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        commit(app, &state);
+        return true;
+    }
+    if Some(state.target) != target(app) {
         return false;
     }
     let (pos, down, up) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.primary_released()));
@@ -48,6 +57,10 @@ pub fn input(app: &mut FigApp, ui: &Ui, resp: &egui::Response) -> bool {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
     }
     if down && resp.hovered() {
+        if !commit(app, &state) {
+            app.ui.quality = Some(state);
+            return true;
+        }
         state.start = pos;
         state.texture = None;
         state.source = None;
@@ -97,7 +110,24 @@ fn filtered(src: &figcraft_render::Pixmap, q: u32, grain: u32) -> Option<figcraf
     }
     Some(dst)
 }
-pub fn preview(app: &mut FigApp, ui: &Ui) {
+pub fn finish(app: &mut FigApp) {
+    if let Some(state) = app.ui.quality.take()
+        && Some(state.target) == target(app)
+        && !commit(app, &state)
+    {
+        app.ui.quality = Some(state);
+    }
+}
+fn commit(app: &mut FigApp, state: &Region) -> bool {
+    let (Some(r), Some(src)) = (state.bounds, state.source.as_ref()) else { return true };
+    let Some(png) = filtered(src, state.quality, state.grain).and_then(|p| figcraft_render::encode_png(&p).ok()) else {
+        app.toast("无法生成位图");
+        return false;
+    };
+    let data = base64::engine::general_purpose::STANDARD.encode(png);
+    app.run("image.place",json!({"data":data,"name":format!("区域{}%画质",state.quality),"regionQuality":state.quality,"x":r.x0,"y":r.y0,"width":r.width(),"height":r.height()})).is_some()
+}
+pub fn preview(app: &mut FigApp, ui: &Ui, anchor: Rect) {
     let Some(mut state) = app.ui.quality.take() else { return };
     if Some(state.target) != target(app) {
         return;
@@ -120,7 +150,9 @@ pub fn preview(app: &mut FigApp, ui: &Ui) {
     if let Some(src) = state.source.as_ref() {
         egui::Window::new(title())
             .id(egui::Id::unique("quality_preview"))
-            .default_pos(canvas.left_top() + egui::vec2(20., 20.))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(anchor.center_top() - egui::vec2(0., 12.))
+            .default_width(244.)
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
@@ -128,24 +160,19 @@ pub fn preview(app: &mut FigApp, ui: &Ui) {
                 changed |= ui.add(egui::Slider::new(&mut state.grain, 0..=40).text(label("颗粒", "Grain"))).changed();
                 ui.checkbox(&mut state.original, label("查看原图", "Show original"));
                 ui.horizontal(|ui| {
-                    cancel = ui.button(label("取消", "Cancel")).clicked();
-                    apply = ui.button(label("生成位图层", "Create bitmap")).clicked();
+                    cancel = crate::repair::button(ui, label("取消", "Cancel"), false, true);
+                    apply = crate::repair::button(ui, label("确定", "Apply"), true, true);
                 });
             });
         if cancel {
             return;
         }
-        if (changed || state.texture.is_none() || apply)
+        if apply && commit(app, &state) {
+            return;
+        }
+        if (changed || state.texture.is_none())
             && let Some(out) = filtered(src, state.quality, state.grain)
         {
-            if apply
-                && let Some(r) = state.bounds
-                && let Ok(png) = figcraft_render::encode_png(&out)
-            {
-                let data = base64::engine::general_purpose::STANDARD.encode(png);
-                app.run("image.place", json!({"data":data,"name":format!("区域{}%画质",state.quality),"regionQuality":state.quality,"x":r.x0,"y":r.y0,"width":r.width(),"height":r.height()}));
-                return;
-            }
             let img = egui::ColorImage::from_rgba_premultiplied([out.width() as usize, out.height() as usize], out.data());
             state.texture = Some(ctx.load_texture("region-preview", img, egui::TextureOptions::LINEAR));
             ctx.request_repaint();

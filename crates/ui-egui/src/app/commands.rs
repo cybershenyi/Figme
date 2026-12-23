@@ -31,6 +31,10 @@ impl FigApp {
 
     /// Run a command, surfacing errors as a toast. Returns the result.
     pub fn run(&mut self, id: &str, params: Value) -> Option<Value> {
+        if id.starts_with("tool.") && (self.ui.quality.is_some() || self.ui.repair.is_some()) {
+            crate::quality::finish(self);
+            self.ui.repair = None;
+        }
         self.run_command(id, &params).map_err(|e| self.failed(id, &e)).ok()
     }
 

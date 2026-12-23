@@ -2,11 +2,11 @@
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
 # The plugin SDK and examples build for wasm32 in a workspace of their own (`cargo xtask plugins`).
-exclude = ["plugins", "vendor/drag"]
+exclude = ["plugins", "vendor/drag", "vendor/figme-native"]
 # default-members = ["crates/*", "apps/figcraft", "apps/figcraft-cli", "xtask"]
 
 [workspace.package]
-version = "0.21.11"
+version = "0.21.12"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"

@@ -83,6 +83,12 @@ pub struct Prefs {
     /// other way round). Trackpads are unchanged.
     pub scroll_wheel_zoom: bool,
     /// Last explicit SVG choices in the local export panel, independent of file contents.
+    #[serde(default)]
+    pub repair_provider: String,
+    pub repair_models: BTreeMap<String,String>,
+    pub repair_custom_url: String,
+    pub repair_ark_urls: BTreeMap<String,String>,
+    pub recent_fonts: Vec<String>,
     pub font_links: Vec<(String,String)>,
     pub pdf_fit_a4: bool,
     pub report_pos: Option<[f32;2]>,
@@ -330,7 +336,7 @@ impl Default for Prefs {
             show_dimensions: true,
             live_drag: true,
             scroll_wheel_zoom: false,
-            font_links:vec![], pdf_fit_a4:false, report_pos:None,
+            repair_provider:String::new(),repair_models:BTreeMap::new(),repair_custom_url:String::new(),repair_ark_urls:BTreeMap::new(),recent_fonts:vec![], font_links:vec![], pdf_fit_a4:false, report_pos:None,
             svg_choices: None,
             invert_zoom: false,
             wheel_steps_fields: true,

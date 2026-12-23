@@ -113,7 +113,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "image.place",
             "Place image",
-            "{data (base64) | path, x?, y?, width?, height?, drag? ([x, y] where a drag from x, y ended: the image takes the box the drag spans at its proportions, in place of width and height), parent?, name? (default Image), regionQuality? (1-100), target? (an existing layer: the image is added on top of its fills instead of making a layer), mode? (fill|fit|crop|tile)} → {id, image, width, height, imageProfile (its embedded colour profile; null: taken as sRGB)}",
+            "{data (base64) | path, x?, y?, width?, height?, drag? ([x, y] where a drag from x, y ended: the image takes the box the drag spans at its proportions, in place of width and height), parent?, name? (default Image), regionQuality? (1-100), repairSource? (reference bitmap layer), repairMask? (base64 PNG alpha mask), target? (an existing layer: the image is added on top of its fills instead of making a layer), mode? (fill|fit|crop|tile)} → {id, image, width, height, imageProfile (its embedded colour profile; null: taken as sRGB)}",
             true,
             place_image
         ),
@@ -746,7 +746,31 @@ pub fn place_image(s: &mut Session, p: &Value) -> Result<Value> {
     }
     node.transform = figcraft_geom::Affine::translate((at.x, at.y));
     node.fills = vec![Paint::image(hash.clone(), mode)];
-    doc.insert(node, parent, None)?;
+    if let Some(source) = opt_id(cmd, p, "repairSource")? {
+        let base = doc.get(source)?;
+        let container = base.parent.ok_or_else(|| bad(cmd, "missing parent"))?;
+        let space = doc.world_transform(container);
+        if space.determinant().abs() < 1e-9 || !(w > 0. && h > 0.) {
+            return Err(bad(cmd, "invalid bitmap transform"));
+        }
+        let mask_data = p.get("repairMask").and_then(Value::as_str).ok_or_else(|| bad(cmd,"missing repair mask"))?;
+        let raw = image_bytes(cmd, &json!({"data":mask_data}))?;
+        let (mask_hash, mw, mh) = add_readable_image(doc, raw).map_err(EngineError::Other)?;
+        if (mw,mh)!=(iw,ih) { return Err(bad(cmd, "mask size mismatch")); }
+        let mut group = Node::new(nid, NodeKind::Group, node.name.clone(), w, h);
+        group.transform = space.inverse() * node.transform;
+        group.child_layout.absolute = true;
+        let index = doc.index_in_parent(source).map(|i|i+1);
+        doc.insert(group,container,index)?;
+        for (is_mask,image) in [(true,mask_hash),(false,hash.clone())] {
+            let mut layer=Node::new(doc.alloc_id(),NodeKind::Rectangle,if is_mask {"融合蒙版"} else {"修复结果"},w,h);
+            layer.fills=vec![Paint::image(image,ImageScaleMode::Fill)];
+            layer.is_mask=is_mask;
+            doc.insert(layer,nid,None)?;
+        }
+    } else {
+        doc.insert(node, parent, None)?;
+    }
     ds.selection = vec![nid];
     let _ = ok;
     Ok(json!({"id": nid, "image": hash, "width": w, "height": h, "imageProfile": profile}))

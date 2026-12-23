@@ -355,7 +355,21 @@ fn space_at_release(i: &egui::InputState) -> Option<bool> {
 /// the pointer (a comment pin, a ruler guide, a gradient or padding handle): the tool's cursor
 /// then doesn't show.
 pub(super) fn input(app: &mut FigApp, ui: &mut Ui, resp: &egui::Response) -> bool {
-    if crate::quality::input(app, ui, resp) { return false; }
+    if app.ui.quality.is_some() || app.ui.repair.is_some() {
+        let ctx = ui.ctx();
+        if let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) {
+            let (mods, zoom, middle, space, pan) = ctx.input(|i| (i.modifiers, i.zoom_delta(), pan_button_down(i), i.key_down(egui::Key::Space) && i.pointer.primary_down(), i.multi_touch().map_or(egui::Vec2::ZERO, |m| m.translation_delta)));
+            if resp.hovered() {
+                let (wheel, delta) = wheel_zoom(app,ctx,zoom,mods.shift);
+                zoom_or_scroll(app,pos,delta,wheel+pan,mods.shift);
+            }
+            if ((middle || space) && resp.hovered()) || app.canvas.middle_pan.is_some() {
+                pan_view(app,ctx,pos,&mods,middle);
+                return true;
+            }
+        }
+        if crate::quality::input(app, ui, resp) || crate::repair::input(app, ui, resp) { return false; }
+    }
     settle_click(app, ui.ctx());
     if crate::proto_canvas::input(app, ui, resp) {
         // A prototype gesture is a press on the canvas too: the Pages list gives up the keyboard.

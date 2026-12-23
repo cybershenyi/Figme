@@ -236,6 +236,9 @@ fn family_row(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId], family: Option<&str
     };
     // Without a live preview's fonts (In this file lists what the file itself uses).
     let doc = app.session.ds().ok().map(|ds| ds.document_itself().as_ref());
+    if !app.session.prefs.recent_fonts.is_empty() {
+        ui.ctx().data_mut(|d| d.insert_persisted(Id::unique("figcraft_recent_fonts"), app.session.prefs.recent_fonts.clone()));
+    }
     let pick = font_picker(ui, &resp, family, w.max(240.0), doc, before_search);
     if ask {
         app.services.ask_for_local_fonts();
@@ -243,6 +246,8 @@ fn family_row(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId], family: Option<&str
     let Some(pick) = pick else { return };
     if let Some(f) = pick.picked {
         remember_family(ui.ctx(), &f);
+        app.session.prefs.recent_fonts = ui.ctx().data_mut(|d| d.get_persisted(Id::unique("figcraft_recent_fonts"))).unwrap_or_default();
+        app.save_prefs();
         apply_style(app, "fontFamily", json!(f));
         crate::missing_fonts::fetch(app, &f);
     } else if let Some(h) = pick.hovered.or(pick.highlighted) {

@@ -15,6 +15,17 @@ use std::fmt::Write as _;
 use serde_json::Value;
 
 fn main() {
+    // Evaluate on the build host, including cross builds. Never use the launch date.
+    println!("cargo:rerun-if-env-changed=FIGME_BUILD_TIME");
+    let stamp = std::env::var("FIGME_BUILD_TIME").ok().or_else(|| {
+        let output = if cfg!(windows) {
+            std::process::Command::new("powershell.exe").args(["-NoProfile","-Command","Get-Date -Format 'yyyy-MM-dd HH:mm'"]).output()
+        } else {
+            std::process::Command::new("date").arg("+%Y-%m-%d %H:%M").output()
+        }.ok()?;
+        output.status.success().then(||String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }).unwrap_or_default();
+    println!("cargo:rustc-env=FIGME_BUILD_TIME={stamp}");
     let dir = std::path::Path::new("../../contributors");
     let json = read(&dir.join("contributors.json"), "the About window shows no contributors", |t| {
         serde_json::from_str::<Value>(t).map_err(|e| e.to_string())
