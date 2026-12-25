@@ -189,17 +189,19 @@ fn about_body(ui: &mut egui::Ui, t: &Tokens) {
         });
     });
     ui.add_space(12.0);
-    ui.label(tr(
-        "Interface design and prototyping. A free, open-source, clean-room design tool written from scratch in Rust, part of the ArtCraft Crafting Apps.",
-    ));
+    let zh = crate::i18n::current_code().starts_with("zh");
+    ui.label(if zh {
+        "Figme 是 cybershenyi 基于 FigCraft 二次开发的开源桌面设计工具。它改进了界面操作、画板编辑和 PDF 导入导出，提升了中文 PDF 的兼容性，还加入了类似 Photoshop 的动作录制与回放功能。"
+    } else {
+        "Figme is an open-source desktop design tool by cybershenyi, based on FigCraft. It improves canvas editing, PDF import and export, and Chinese PDF support, and adds Photoshop-style action recording and playback."
+    });
+    ui.hyperlink_to(if zh { "本项目 · Figme  github.com/cybershenyi/Figme" } else { "Project · Figme  github.com/cybershenyi/Figme" }, "https://github.com/cybershenyi/Figme");
     ui.add_space(8.0);
-    ui.hyperlink_to("Figme · github.com/cybershenyi/Figme", "https://github.com/cybershenyi/Figme");
-    ui.hyperlink_to("getartcraft.com/apps/figcraft", "https://getartcraft.com/apps/figcraft");
-    ui.hyperlink_to(tr("Join us on Discord"), "https://discord.gg/artcraft");
+    ui.label(if zh { "FigCraft 是 ArtCraft 团队与社区用 Rust 开发的开源界面设计与原型制作工具。" }
+        else { "FigCraft is an open-source interface design and prototyping tool built in Rust by the ArtCraft team and community." });
+    ui.hyperlink_to(if zh { "原版项目 · FigCraft  github.com/storytold/figcraft" } else { "Upstream · FigCraft  github.com/storytold/figcraft" }, "https://github.com/storytold/figcraft");
     ui.add_space(8.0);
-    ui.label(
-        RichText::new(tr("Dual-licensed MIT OR Apache-2.0. Made by the ArtCraft team and community.")).color(t.text_secondary).font(regular(11.0)),
-    );
+    ui.label(RichText::new(if zh { "采用 MIT 或 Apache-2.0 双重许可。" } else { "Dual-licensed MIT OR Apache-2.0." }).color(t.text_secondary).font(regular(11.0)));
 }
 
 /// Escape closes the topmost simple dialog (one without menus of its own), before the canvas's

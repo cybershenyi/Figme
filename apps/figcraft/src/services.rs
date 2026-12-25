@@ -699,6 +699,44 @@ fn dialog(title: &str) -> rfd::AsyncFileDialog {
     PARENT.with(|p| p.borrow().clone()).unwrap_or_default().set_title(title)
 }
 
+// Keep PDF saves independent of AppKit's sheet dismissal animation. The
+// app's pending picker pins the target document until completion.
+#[cfg(target_os = "macos")]
+fn pdf_panel(title: &str, name: &str, folder: Option<PathBuf>) -> DialogFuture {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
+    use objc2_foundation::{NSArray, NSString, NSURL};
+    use std::{rc::Rc, task::{Poll, Waker}};
+    let Some(mtm) = MainThreadMarker::new() else { return Box::pin(async { None }) };
+    let panel = NSSavePanel::savePanel(mtm);
+    panel.setTitle(Some(&NSString::from_str(title)));
+    panel.setNameFieldStringValue(&NSString::from_str(name));
+    #[allow(deprecated)]
+    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str("pdf")])));
+    if let Some(dir) = folder.as_ref().and_then(|p| p.to_str()) {
+        panel.setDirectoryURL(Some(&NSURL::fileURLWithPath_isDirectory(&NSString::from_str(dir), true)));
+    }
+    let state = Rc::new(RefCell::new((None, None::<Waker>)));
+    let reply = state.clone();
+    let source = panel.clone();
+    let callback = block2::RcBlock::new(move |response: isize| {
+        let path = if response == NSModalResponseOK {
+            source.URL().and_then(|url| url.path()).map(|s| PathBuf::from(s.to_string()))
+        } else { None };
+        let (_, waker) = reply.replace((Some(path), None));
+        if let Some(waker) = waker { waker.wake(); }
+    });
+    panel.beginWithCompletionHandler(&callback);
+    Box::pin(std::future::poll_fn(move |cx| {
+        let mut slot = state.borrow_mut();
+        if let Some(path) = slot.0.take() {
+            return Poll::Ready(path);
+        }
+        slot.1 = Some(cx.waker().clone());
+        Poll::Pending
+    }))
+}
+
 /// The dialog opens now; its future gives the path picked.
 fn picked(pick: impl Future<Output = Option<rfd::FileHandle>> + 'static) -> DialogFuture {
     Box::pin(async move { pick.await.map(|f| f.path().to_path_buf()) })
@@ -826,6 +864,11 @@ impl Services for Desktop {
         })
     }
     fn pick_save(&mut self, title: &str, name: &str, exts: &[&str]) -> DialogFuture {
+        #[cfg(target_os = "macos")]
+        if exts == ["pdf"] {
+            let folder = start_folder(self.last_folder.lock().ok().and_then(|l| l.clone()));
+            return remembering(self.last_folder.clone(), pdf_panel(title, name, folder), false);
+        }
         let mut dialog = self.dialog_in_last_folder(title).set_file_name(name);
         for (label, extensions) in save_filters(exts) {
             dialog = dialog.add_filter(label, extensions);

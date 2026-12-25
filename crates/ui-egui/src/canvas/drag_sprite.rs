@@ -128,6 +128,10 @@ pub(super) fn screen_rect(app: &FigApp, ppp: f32) -> Option<Rect> {
 /// Draw the sprite, above the canvas image.
 pub(super) fn draw(app: &FigApp, painter: &egui::Painter, ppp: f32) {
     let Some(s) = &app.canvas.sprite else { return };
+    // Until the background arrives the displayed frame still contains the original.
+    if !app.canvas.tex_skipped {
+        return;
+    }
     let r = s.rect(app, ppp);
     let painter = match s.clip {
         Some(c) => {

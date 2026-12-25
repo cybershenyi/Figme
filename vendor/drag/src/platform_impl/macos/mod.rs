@@ -80,6 +80,9 @@ define_class!(
             session
                 .setAnimatesToStartingPositionsOnCancelOrFail(ivars.animate_on_cancel_or_failure);
 
+            if _context == NSDraggingContext::WithinApplication {
+                return objc2_app_kit::NSDragOperation::None;
+            }
             ivars.drag_mode.into()
         }
 

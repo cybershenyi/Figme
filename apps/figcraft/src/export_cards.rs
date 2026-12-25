@@ -197,7 +197,22 @@ pub fn show(ctx: &Context, frame: &eframe::Frame, app: &mut super::FigApp) {
                     let rel = (pos - r.rect.min) / r.rect.size();
                     dragfile = Some((p.clone(), preview.map(|v| v.png.clone()), (rel.x.clamp(0., 1.), rel.y.clamp(0., 1.))))
                 }
-                if r.contains_pointer() {
+                let hovered = r.contains_pointer();
+                let emphasis = ctx.animate_bool_with_time(ui.id().with("export-hover"), hovered, 0.12);
+                if emphasis > 0.0 {
+                    let mint = if ui.visuals().dark_mode {
+                        egui::Color32::from_rgb(64, 245, 189)
+                    } else {
+                        egui::Color32::from_rgb(0, 181, 128)
+                    };
+                    let corners = ui.visuals().window_corner_radius;
+                    for (width, alpha) in [(4.0, 0.12), (1.6, 1.0)] {
+                        ui.painter().rect_stroke(
+                            r.rect, corners, egui::Stroke::new(width, mint.gamma_multiply(alpha * emphasis)), egui::StrokeKind::Inside,
+                        );
+                    }
+                }
+                if hovered {
                     card.expires = now + life;
                 }
                 ctx.request_repaint_after(card.expires.saturating_duration_since(now));

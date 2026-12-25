@@ -239,7 +239,7 @@ fn dropped(app: &mut FigApp, ctx: &egui::Context) {
 /// tabs (choosing one clears the file query) and Preferences at the bottom.
 fn sidebar(app: &mut FigApp, ui: &mut Ui, t: &Tokens, left: Rect) {
     let mut y = left.min.y + 20.0;
-    crate::theme::paint_app_icon(ui, Rect::from_min_size(pos2(left.min.x + 12.0, y - 4.0), vec2(32.0, 32.0)));
+    crate::theme::paint_app_icon(ui, Rect::from_min_size(pos2(left.min.x + 8.0, y + 1.0), vec2(40.0, 40.0)));
     crate::theme::paint_wordmark(ui.painter(), pos2(left.min.x + 52.0, y + 12.0), 16.0, t);
     ui.painter().text(pos2(left.min.x + 52.0, y + 33.0), Align2::LEFT_CENTER, env!("FIGME_BUILD_TIME"), regular(10.0), t.text_tertiary);
     y += 52.0;

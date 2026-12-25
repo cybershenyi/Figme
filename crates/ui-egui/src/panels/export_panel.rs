@@ -204,7 +204,13 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &[NodeId
         apply_svg(setting, app.session.prefs.svg_choices);
     }
     let tip = if mixed { tr("Replace mixed export settings") } else { tr("Add export setting") };
-    if widgets::section_header(ui, tr("Export"), &[(Icon::Plus, tip)], list.is_empty()).is_some() {
+    let quick = if crate::i18n::current_code().starts_with("zh") { "极速导出 · PNG 1× (F12)" } else { "Quick export · PNG 1× (F12)" };
+    let action = widgets::section_header(ui, tr("Export"), &[(Icon::QuickExport, quick), (Icon::Plus, tip)], list.is_empty());
+    if action == Some(0) {
+        quick_png(app);
+        return;
+    }
+    if action == Some(1) {
         if mixed {
             app.set_props(&ids, json!({"exports": [ExportSetting::default()]}));
         } else {
@@ -791,5 +797,67 @@ pub fn page_section(app: &mut FigApp, ui: &mut Ui, doc: &Document, page: NodeId)
         let page_name = doc.node(page).map_or(tr("Page"), |p| p.name.as_str());
         let file = format!("{page_name}.{}", setting.format.ext());
         save_one(app, &all, &setting, &file);
+    }
+}
+
+fn quick_target(doc: &Document, page: NodeId, selection: &[NodeId]) -> Option<NodeId> {
+    let frame = |id| doc.node(id).is_some_and(|n| n.visible && matches!(n.kind, NodeKind::Frame));
+    let Some(&first) = selection.first() else {
+        let mut frames = doc.node(page)?.children.iter().copied().filter(|id| frame(*id));
+        let only = frames.next()?;
+        return frames.next().is_none().then_some(only);
+    };
+    std::iter::once(first).chain(doc.ancestors(first)).find(|&id| {
+        frame(id) && selection.iter().all(|&other| other == id || doc.is_ancestor(id, other))
+    })
+}
+
+fn write_quick_png(dir: &std::path::Path, name: &str, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    use std::io::{ErrorKind, Write};
+    let mut stem = figcraft_engine::cmd::file::safe_file_name(name.trim());
+    while stem.len() > 220 { stem.pop(); }
+    if stem.to_ascii_lowercase().ends_with(".png") { stem.truncate(stem.len() - 4); }
+    if stem.trim_matches(['.', ' ']).is_empty() { stem = "Frame".into(); }
+    for i in 1..=10000 {
+        let file = if i == 1 { format!("{stem}.png") } else { format!("{stem} ({i}).png") };
+        let path = dir.join(file);
+        match std::fs::File::create_new(&path) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+            Ok(mut out) => {
+                if let Err(e) = out.write_all(bytes) {
+                    drop(out);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(e);
+                }
+                return Ok(path);
+            }
+        }
+    }
+    Err(ErrorKind::AlreadyExists.into())
+}
+
+pub(crate) fn quick_png(app: &mut FigApp) {
+    use base64::Engine as _;
+    if figcraft_engine::file_access::automated() || app.pending_dialog.is_some() { return; }
+    let Ok(ds) = app.session.ds() else { return };
+    let Some(id) = quick_target(&ds.doc, ds.page, &ds.selection) else {
+        app.toast("请先选中一个画板或其中的图层");
+        return;
+    };
+    let name = ds.doc.node(id).unwrap().name.clone();
+    let Some(data) = app.run("file.export", json!({"ids":[id],"format":"png","scale":1.0})) else { return };
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data["data"].as_str().unwrap_or_default()) else {
+        app.toast("无法读取 PNG 数据");
+        return;
+    };
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        app.toast("未生成 PNG 图片");
+        return;
+    }
+    let dir = app.ui.last_export_dir.clone().filter(|d| d.is_dir()).unwrap_or_else(std::env::temp_dir);
+    match write_quick_png(&dir, &name, &bytes) {
+        Ok(path) => app.ui.recent_exports.push(path),
+        Err(e) => app.toast(format!("极速导出失败，{e}")),
     }
 }

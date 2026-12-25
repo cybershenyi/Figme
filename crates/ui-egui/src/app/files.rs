@@ -268,6 +268,9 @@ impl FigApp {
 
     fn with_export_folder(&mut self, manual: bool, dir: &Path, done: impl FnOnce(&mut FigApp)) {
         use figcraft_engine::file_access::{self, Roots};
+        if manual && !file_access::automated() {
+            self.ui.last_export_dir = Some(dir.to_owned());
+        }
         if manual && !file_access::automated() && file_access::current().is_some() {
             match Roots::new(&[], &[dir.to_string_lossy().into_owned()]) {
                 Ok(roots) => file_access::confined(Some(&Arc::new(roots)), || done(self)),

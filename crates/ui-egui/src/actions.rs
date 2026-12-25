@@ -19,6 +19,7 @@ impl Hotkey {
         format!("{}{}{}F{}", if self.cmd { "⌘" } else { "" }, if self.alt { "⌥" } else { "" }, if self.shift { "⇧" } else { "" }, self.f)
     }
     fn reserved(&self) -> bool {
+        if self.f == 12 && !self.cmd && !self.alt && !self.shift { return true; }
         self.f != 0
             && keymap::lookup(
                 shortcuts::platform(),
@@ -137,6 +138,10 @@ pub(crate) fn capture_key(app: &mut FigApp, key: Key, m: Modifiers, repeat: bool
     true
 }
 pub(crate) fn key(app: &mut FigApp, key: Key, m: Modifiers, repeat: bool) -> bool {
+    if key == Key::F12 && m.is_none() {
+        if !repeat { crate::panels::export_panel::quick_png(app); }
+        return true;
+    }
     if cfg!(target_os = "macos") && key == Key::T && (m.mac_cmd || m.command) && !m.alt && !m.shift && !m.ctrl {
         if !repeat && app.run("tool.scale", serde_json::json!({})).is_some() {
             app.toast(if crate::i18n::current_code().starts_with("zh") {

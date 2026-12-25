@@ -270,7 +270,7 @@ pub struct Prefs {
     pub agent_servers: Vec<String>,
     /// Without the suite's `AI-MCP` flag, the person lets agents into the open window (`pref.agents`
     /// `connectAgents`, the Agents page of Preferences; saved as `connectAgents`, the key PhotoCraft
-    /// saves it under). `None` when never set, which is off ([`agents_consent`]): a saved Control
+    /// saves it under). `None` when never set, which defaults to on ([`agents_consent`]): a saved Control
     /// Port is never consent. With the flag the ArtCraft Launcher's switch decides instead.
     #[serde(rename = "connectAgents", skip_serializing_if = "Option::is_none", deserialize_with = "read_connect_agents")]
     pub connect_agents: Option<bool>,
@@ -287,9 +287,9 @@ fn read_connect_agents_at<'de, D: serde::Deserializer<'de>>(d: D) -> std::result
     Ok(Value::deserialize(d)?.as_u64())
 }
 
-/// Reads `connectAgents`; anything but true or false reads as never set.
+/// Reads `connectAgents`; malformed saved values fail closed.
 fn read_connect_agents<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<bool>, D::Error> {
-    Ok(Value::deserialize(d)?.as_bool())
+    Ok(Some(Value::deserialize(d)?.as_bool().unwrap_or(false)))
 }
 
 /// Reads `contrast_category`; anything but a known category reads as each layer's own.
@@ -301,12 +301,10 @@ fn read_contrast_category<'de, D: serde::Deserializer<'de>>(d: D) -> std::result
 /// `readRoot`, `writeRoot`, `whenAppClosed`).
 pub use craft_control::agents::{AgentSettings, WhenAppClosed};
 
-/// The person's own consent to agents in the open window, which counts only without the suite's
-/// `AI-MCP` flag (`craft_control::agents::agents_allowed`'s `legacy`): on only when the person
-/// saved `connectAgents` as true; never set is off, whatever Control Port is saved. Allow Agent
-/// Control off still refuses agents, in the shared link.
+/// Figme defaults to allowing the local agent link. Explicit refusal still wins.
+/// The launcher switch and Allow Agent Control remain independent gates.
 pub fn agents_consent(connect: Option<bool>) -> bool {
-    connect == Some(true)
+    connect.unwrap_or(true)
 }
 
 fn is_default_agents(a: &AgentSettings) -> bool {

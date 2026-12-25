@@ -294,6 +294,14 @@ impl<'a> Device<'a> for Page {
         if self.full() || matches!(mode, pdf::GlyphDrawMode::Invisible | pdf::GlyphDrawMode::Clip) {
             return;
         }
+        // A Type 3 character procedure can be metrics-only, with visible ink
+        // supplied by separate paths. The interpreter advances the text matrix.
+        if let Glyph::Type3(glyph) = g {
+            let blend = self.mode;
+            glyph.interpret(self, t, gt, p);
+            self.mode = blend;
+            return;
+        }
         let m = t * gt;
         let [a, b, c, d, x, y] = m.as_coeffs();
         let size = c.hypot(d) * 1000.;
@@ -441,7 +449,7 @@ impl<'a> Device<'a> for Page {
                     (face, o.advance_width())
                 }
             }
-            Glyph::Type3(o) => ("font-family='Helvetica'".to_owned(), o.advance_width()),
+            Glyph::Type3(_) => return,
         };
         let attrs = if let pdf::GlyphDrawMode::Stroke(st) = mode {
             format!("{face} fill='none' {} stroke-width='{}'", self.paint(p, "stroke"), f64::from(st.line_width) * t.determinant().abs().sqrt())

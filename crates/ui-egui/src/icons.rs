@@ -140,6 +140,7 @@ icons! {
     Layers,
     Opacity,
     Blend,
+    QuickExport,
     Export,
     StrokeIcon,
     Fill,

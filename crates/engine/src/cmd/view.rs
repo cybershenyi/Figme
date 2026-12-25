@@ -730,7 +730,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "pref.agents",
             "Agent settings",
-            "{connectAgents?: bool (without the AI-MCP flag: let agents into the open window; off by default), allowAgentControl?: bool (off refuses agents), controlPort?: 0-65535 (0: any free port), readRoot?: folder agents open files from (empty: the agent folder), writeRoot?: folder agents save to (empty: the agent folder), whenAppClosed?: launch|headless|error, allowedServers?: [ws://host:port/ or wss://host/path/ (no query or key; empty: agents reach no server)]} → the agent settings: what agents in the open window may do; only the person changes them, never a request confined to automation roots (an agent's)",
+            "{connectAgents?: bool (without the AI-MCP flag: let agents into the open window; on by default), allowAgentControl?: bool (off refuses agents), controlPort?: 0-65535 (0: any free port), readRoot?: folder agents open files from (empty: the agent folder), writeRoot?: folder agents save to (empty: the agent folder), whenAppClosed?: launch|headless|error, allowedServers?: [ws://host:port/ or wss://host/path/ (no query or key; empty: agents reach no server)]} → the agent settings: what agents in the open window may do; only the person changes them, never a request confined to automation roots (an agent's)",
             false,
             pref_agents
         ),
@@ -950,24 +950,22 @@ mod pref_agents_tests {
         assert_eq!(s.prefs.agents.write_root, "/work", "a refused change leaves the settings as they were");
     }
 
-    // Without the AI-MCP flag the person lets agents into the open window (`connectAgents`), off by
-    // default: a saved Control Port is never consent, and a port edit doesn't turn it on. Only the
-    // person changes it, never an agent.
+    // The default is independent of the port. Only the user can change it.
     #[test]
-    fn only_the_persons_saved_choice_lets_agents_in() {
+    fn agents_default_on_and_respect_saved_refusal() {
         let consent = |text: &str| {
             let p: crate::Prefs = serde_json::from_str(text).unwrap();
             crate::agents_consent(p.connect_agents)
         };
-        assert!(!consent("{}"), "off by default");
-        assert!(!consent(r#"{"agents":{"controlPort":7878}}"#), "a saved port is no consent");
+        assert!(consent("{}"), "on by default");
+        assert!(consent(r#"{"agents":{"controlPort":7878}}"#), "a saved port leaves the default intact");
         assert!(!consent(r#"{"agents":{"controlPort":7878},"connectAgents":false}"#), "a saved refusal");
         assert!(consent(r#"{"connectAgents":true}"#));
         assert!(!consent(r#"{"connectAgents":"yes"}"#), "not a choice");
 
         let mut s = Session::new();
         let port = s.execute("pref.agents", &json!({"controlPort": 7979})).unwrap();
-        assert_eq!(port["connectAgents"], false, "a port edit is no consent");
+        assert_eq!(port["connectAgents"], true, "a port edit preserves the default");
         assert_eq!(s.prefs.connect_agents_at, None);
         s.execute("pref.agents", &json!({"controlPort": 0})).unwrap();
         let agent = Arc::new(Roots::none());

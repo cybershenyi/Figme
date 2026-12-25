@@ -30,7 +30,7 @@ use windows::{
                 BHID_DataObject, CLSID_DragDropHelper, Common, IDragSourceHelper, IShellItemArray,
                 SHCreateDataObject, SHCreateShellItemArrayFromIDLists, DROPFILES, SHDRAGIMAGE,
             },
-            WindowsAndMessaging::GetCursorPos,
+            WindowsAndMessaging::{GetCursorPos, GetWindowThreadProcessId, WindowFromPoint},
         },
     },
 };
@@ -73,7 +73,19 @@ impl IDropSource_Impl for DropSource {
         if fescapepressed.as_bool() {
             DRAGDROP_S_CANCEL
         } else if (grfkeystate & MK_LBUTTON) == MODIFIERKEYS_FLAGS(0) {
-            DRAGDROP_S_DROP
+            // Reject a return to any Figme window before OLE delivers the file.
+            let mut point = POINT::default();
+            let mut pid = 0;
+            unsafe {
+                if GetCursorPos(&mut point).is_ok() {
+                    GetWindowThreadProcessId(WindowFromPoint(point), Some(&mut pid));
+                }
+            }
+            if pid == std::process::id() {
+                DRAGDROP_S_CANCEL
+            } else {
+                DRAGDROP_S_DROP
+            }
         } else {
             S_OK
         }

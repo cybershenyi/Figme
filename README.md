@@ -2,7 +2,17 @@
 
 Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌面设计工具，优化了界面、PDF 导入导出、画板编辑等多处细节，提升了对中文 PDF 的兼容性。还加入了类似 Photoshop 的动作录制与回放功能。
 
-## 0.21.12 这次改了什么
+## 0.21.13 这次改了什么
+
+- **F12 极速导出**　选中画板或其中的图层，按 F12 或点击「导出」加号旁的闪电按钮，直接生成 1 倍 PNG。优先保存到上次导出目录，目录不可用时放入系统临时目录，重名文件自动编号。
+- **导出浮窗**　鼠标悬停时亮起薄荷绿描边。把浮窗文件误拖回 Figme 时取消拖放，仍可拖到其他应用，也可从文件管理器正常导入。
+- **连续导出 PDF**　修复保存窗口关闭后灰色遮罩可能挡住画布的问题。
+- **拖动图片**　修复移动时原位置短暂残留一份图片的问题。
+- **PDF 文字重叠**　改进 Type 3 字体的绘制，避免部分 PDF 在字形轮廓上重复叠字。
+- **中文界面**　补齐剪贴板图片、访问令牌和最近文件菜单的中文翻译。欢迎页图标与版本、构建时间对齐。「关于」页显示 Figme 和原版 FigCraft 的 GitHub 地址。
+- **本地智能体**　未设置过的「允许 AI 智能体使用此窗口」默认开启。可在「偏好设置 → AI 智能体」中关闭。已手动关闭的设置保持不变。
+
+## 位图修复和常用功能
 
 - **豆包火山 Plan**　在「位图修复 → AI 局部编辑」里选择火山 Plan 或按量 API。接口地址可以编辑、恢复默认，模型和密钥分别保存。套餐请求失败时不会自动改用按量计费。
 - **提示词默认留空**　打开工具就能直接输入。灰色提示不会发送，切换模型时也会保留正在写的内容。
@@ -79,8 +89,8 @@ Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌�
 
 ## 下载
 
-- **[Mac 0.21.12（Apple 芯片）](https://github.com/cybershenyi/Figme/releases/download/v0.21.12/Figme-macOS-arm64.zip)**　解压后打开 `Figme.app`。使用 Developer ID 签名，已通过 Apple 公证并装订票据。
-- **[Windows 0.21.12（x64）](https://github.com/cybershenyi/Figme/releases/download/v0.21.12/Figme-Windows-x64.zip)**　完整解压后运行 `Figme.exe`。Windows 版未签名。
+- **[Mac 0.21.13（Apple 芯片）](https://github.com/cybershenyi/Figme/releases/download/v0.21.13/Figme-macOS-arm64.zip)**　解压后打开 `Figme.app`。使用 Developer ID 签名，已通过 Apple 公证并装订票据。
+- **[Windows 0.21.13（x64）](https://github.com/cybershenyi/Figme/releases/download/v0.21.13/Figme-Windows-x64.zip)**　完整解压后运行 `Figme.exe`。Windows 版未签名。
 
 [查看更新日志和历史版本](https://github.com/cybershenyi/Figme/releases)
 

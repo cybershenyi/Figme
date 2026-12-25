@@ -102,10 +102,11 @@ fmv-macos-events = "=0.2.0"
 core-graphics = "0.25"
 # Publish text and the corresponding SVG file URL together on one pasteboard item.
 objc2 = "0.6"
+block2 = "0.6"
 tempfile = "3"
 # Paste reads the clipboard's public.png as is, keeping the screen density a screenshot records.
 # `NSEvent`: the modifier keys held as the app starts (Shift skips the last session, start_shift.rs).
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem", "NSEvent"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSSavePanel", "NSApplication", "block2", "NSPasteboard", "NSPasteboardItem", "NSEvent"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSString", "NSURL"] }
 # Native macOS app menu (whose Quit (⌘Q) asks the app first via the guarded close path, issue
 # #857) and Window menu (so AppKit registers `windowsMenu` and Move & Resize window tiling).
