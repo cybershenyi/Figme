@@ -344,9 +344,9 @@ fn mcp_takes_the_window_route_once_agents_are_allowed_in_the_app() {
         assert!(out.status.success(), "{stderr}");
         stderr.contains("open FigCraft window")
     };
-    assert!(!window_route(&serve(&d, true)), "nothing allowed: a headless session");
+    assert!(window_route(&serve(&d, true)), "the window route is enabled by default");
     std::fs::write(d.join("state.json"), r#"{"prefs":{"agents":{"controlPort":7979}}}"#).unwrap();
-    assert!(!window_route(&serve(&d, true)), "a saved Control Port alone is no consent");
+    assert!(window_route(&serve(&d, true)), "a saved port preserves the default");
 
     std::fs::write(d.join("state.json"), r#"{"prefs":{"connectAgents":true}}"#).unwrap();
     assert!(window_route(&serve(&d, true)), "allowed: the window's route");

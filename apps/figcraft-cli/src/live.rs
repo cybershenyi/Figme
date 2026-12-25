@@ -71,17 +71,17 @@ fn utc(secs: u64) -> String {
 /// The file the app keeps its preferences in, in its settings folder (`apps/figcraft/src/services.rs`).
 const STATE_FILE: &str = "state.json";
 
-/// What the app saved in `dir`, read once: the person's own consent (`prefs.connectAgents`, read
-/// with [`figcraft_engine::agents_consent`]: off unless saved as true) and the agent settings
-/// (`prefs.agents`, set in Preferences). Off and the defaults when nothing is saved or the file
-/// can't be read: the CLI doesn't fail over the app's settings.
+/// Match the desktop default when unset, but reject unreadable or malformed selections.
 pub fn saved(dir: &Path) -> (bool, AgentSettings) {
-    let prefs = std::fs::read_to_string(dir.join(STATE_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|mut state| state.get_mut("prefs").map(Value::take))
-        .unwrap_or(Value::Null);
-    let consent = figcraft_engine::agents_consent(prefs.get("connectAgents").and_then(Value::as_bool));
+    let prefs = match std::fs::read_to_string(dir.join(STATE_FILE)) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(mut state) if state.is_object() => state.get_mut("prefs").map(Value::take).unwrap_or_else(|| serde_json::json!({})),
+            _ => return (false, AgentSettings::default()),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(_) => return (false, AgentSettings::default()),
+    };
+    let consent = prefs.is_object() && figcraft_engine::agents_consent(prefs.get("connectAgents").map(|v| v.as_bool().unwrap_or(false)));
     let settings = prefs.get("agents").and_then(|a| serde_json::from_value(a.clone()).ok()).unwrap_or_default();
     (consent, settings)
 }

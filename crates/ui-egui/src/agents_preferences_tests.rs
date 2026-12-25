@@ -106,8 +106,8 @@ fn a_refused_server_list_stays_in_the_field() {
     assert!(has_text(&shapes, "https://figcraft.example.com/"), "the refused text is still there to fix");
 }
 
-// The consent is a checkbox a screen reader names by its label and a keyboard reaches, off by
-// default; turning it on keeps the choice where `figcraft-cli mcp` reads it and lets agents in.
+// The consent is a checkbox a screen reader names by its label and a keyboard reaches, on by
+// default; turning it off keeps the choice where `figcraft-cli mcp` reads it and stops access.
 #[test]
 fn the_consent_is_a_named_checkbox_that_keeps_the_choice() {
     use egui::accesskit::{Action, Role, Toggled};
@@ -125,14 +125,14 @@ fn the_consent_is_a_named_checkbox_that_keeps_the_choice() {
             .expect("a checkbox named Let AI agents use this window")
     };
     let node = checkbox(&mut h);
-    assert_eq!(node.toggled(), Some(Toggled::False), "off by default");
+    assert_eq!(node.toggled(), Some(Toggled::True), "on by default");
     assert!(node.supports_action(Action::Focus), "the keyboard reaches it");
     let consent = |h: &Harness| figcraft_engine::agents_consent(h.app.session.prefs.connect_agents);
-    assert!(!consent(&h));
+    assert!(consent(&h));
     let b = node.bounds().expect("where it is drawn");
     h.click(egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
     h.frames(2);
-    assert_eq!(h.app.session.prefs.connect_agents, Some(true), "kept in the preferences");
-    assert!(consent(&h), "agents may use the window now");
-    assert_eq!(checkbox(&mut h).toggled(), Some(Toggled::True));
+    assert_eq!(h.app.session.prefs.connect_agents, Some(false), "kept in the preferences");
+    assert!(!consent(&h), "the user disabled agent access");
+    assert_eq!(checkbox(&mut h).toggled(), Some(Toggled::False));
 }

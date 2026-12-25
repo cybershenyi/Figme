@@ -475,7 +475,7 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
 
 /// Preferences › AI agents…: the shared Agents page over the saved agent settings. Without the
 /// suite's `AI-MCP` flag the person's own consent comes first (*Let AI agents use this window*,
-/// `connectAgents`, off by default, as PhotoCraft saves it), then the page's Allow Agent Control and
+/// `connectAgents`, on by default in Figme), then the page's Allow Agent Control and
 /// Control Port. With the flag the ArtCraft Launcher's switch decides (the page has no switch of
 /// its own) and the page adds the folders, When FigCraft is closed and
 /// the servers agents can reach. A change runs `pref.agents`, which keeps it in the preferences,
