@@ -38,8 +38,7 @@ const HEADER_H: f32 = 32.0;
 const PICTURE_PX: u32 = 720;
 /// How long a picture takes to fade in (seconds).
 const FADE_SECS: f64 = 0.2;
-/// Most recent files shown.
-pub const SHOWN: usize = 12;
+
 /// The section whose view this is (`Prefs::home_views`).
 const SECTION: &str = "recents";
 
@@ -353,6 +352,7 @@ struct Known {
 /// The recent files' state: what is known about each file, the reader, the selection.
 #[derive(Default)]
 pub struct Recents {
+    card_width: u16,
     files: HashMap<String, Known>,
     loader: Option<Loader>,
     /// The selected file (a click, the arrow keys, a right-click).
@@ -588,7 +588,7 @@ impl Recents {
 
     /// For `ui.inspect`: each file listed, whether it is there and whether its picture is in.
     pub fn inspect(&self, prefs: &Prefs) -> Value {
-        let paths: Vec<String> = listed(&prefs.recent_files).take(SHOWN).cloned().collect();
+        let paths: Vec<String> = listed(&prefs.recent_files).cloned().collect();
         let files: Vec<Value> = sorted(self.shown(&paths), Sort::of(prefs))
             .iter()
             .map(|f| {
@@ -660,8 +660,7 @@ pub(crate) struct Menu<'a> {
 /// nothing at all when none has it. How many files are shown.
 pub fn section(app: &mut FigApp, ui: &mut Ui, t: &Tokens, query: &str) -> usize {
     let searching = !query.is_empty();
-    // A search reaches every recent file; the files shown without one stay known through it.
-    let paths: Vec<String> = listed(&app.session.prefs.recent_files).take(if searching { usize::MAX } else { SHOWN }).cloned().collect();
+    let paths: Vec<String> = listed(&app.session.prefs.recent_files).cloned().collect();
     let time = ui.input(|i| i.time);
     let now = figcraft_engine::cmd::comment::now_secs();
     let reduce_motion = app.reduce_motion();
@@ -677,13 +676,29 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, t: &Tokens, query: &str) -> usize 
         }
     }
     let with_created = files.iter().any(|f| f.stat.is_some_and(|s| s.created.is_some()));
-    let (mut action, _) = toolbar(ui, t, tr("Recent files"), view, sort, with_created);
+    let (mut action, space) = toolbar(ui, t, tr("Recent files"), view, sort, with_created);
+    let mut width = app.session.prefs.recent_card_width.clamp(180, 480);
+    let mut save = false;
+    if view == View::Grid && space.width() >= 202. {
+        let track = Rect::from_min_size(pos2(space.right() - 114., space.top()), vec2(110., space.height()));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(track), |ui| {
+            ui.spacing_mut().slider_width = track.width();
+            let label = if crate::i18n::current_code().starts_with("zh") { "缩略图大小" } else { "Thumbnail size" };
+            let resp = ui.add(egui::Slider::new(&mut width, 180..=480).show_value(false)).on_hover_text(label);
+            if resp.changed() {
+                app.session.prefs.recent_card_width = width;
+            }
+            save = resp.drag_stopped() || (resp.changed() && !resp.dragged());
+        });
+    }
+    state.card_width = width;
     ui.add_space(16.0);
     let menu = Menu { projects: &app.session.projects, library: false };
     let chosen = match view {
         View::Grid => grid(ui, t, state, &files, now, time, reduce_motion, &menu),
         View::List => list(ui, t, state, &files, now, sort, with_created, &menu),
     };
+    if save { app.save_prefs(); }
     action = action.or(chosen);
     if let Some(action) = action {
         apply(app, action, SECTION);
@@ -908,7 +923,14 @@ pub(crate) fn grid(
     reduce_motion: bool,
     menu: &Menu,
 ) -> Option<Action> {
-    let (columns, card_w) = grid_columns(ui.available_width());
+    let width = ui.available_width().max(1.);
+    let (columns, card_w) = if menu.library || recents.card_width == 0 {
+        grid_columns(width)
+    } else {
+        let target = f32::from(recents.card_width.clamp(180, 480));
+        let columns = ((width + GAP) / (target + GAP)).floor().clamp(1., 64.) as usize;
+        (columns, target.min(width))
+    };
     let (picture_h, card_h) = card_heights(card_w);
     let mut action = None;
     let mut fading = false;
@@ -920,7 +942,12 @@ pub(crate) fn grid(
             a11y::named_button(&resp, &spoken(file, now));
             let resp = resp.on_hover_text(&file.path);
             let visible = ui.is_rect_visible(rect);
-            let picture = recents.picture(&file.path, visible, time);
+            let nearby = ui.is_rect_visible(rect.expand(card_h + GAP));
+            if !nearby && let Some(k) = recents.files.get_mut(&file.path) {
+                if let Some(old) = k.shown.take() { k.kind = Some(old.kind); }
+                k.wanted = None;
+            }
+            let picture = recents.picture(&file.path, nearby, time);
             let selected = recents.selected.as_deref() == Some(file.path.as_str());
             if let Some(a) = interact(ui, &resp, recents, file, menu) {
                 action = Some(a);

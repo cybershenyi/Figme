@@ -25,6 +25,7 @@ pub(crate) struct Tool {
     page: NodeId,
     id: NodeId,
     doc: Arc<figcraft_doc::Document>,
+    quick: bool,
     brush: bool,
     radius: f32,
     path: Vec<(f64, f64)>,
@@ -76,10 +77,41 @@ pub fn toggle(app: &mut FigApp) {
         app.toast("请先选中一个可编辑的图片图层");
         return;
     }
+    begin(app, *id, false);
+}
+
+pub fn marquee(app: &mut FigApp) {
+    if crate::menus::dev_mode_refuses(app, "image.place") || app.pending_dialog.is_some() {
+        return;
+    }
+    crate::quality::finish(app);
+    if app.ui.quality.is_some() || app.ui.repair.as_ref().is_some_and(|s| s.job.is_some()) {
+        return;
+    }
+    let Ok(ds) = app.session.ds() else { return };
+    begin(app, ds.page, true);
+    app.toast("拖动框选图片区域，按 Esc 取消");
+}
+
+fn image_at(app: &FigApp, pos: Pos2) -> Option<NodeId> {
+    let ds = app.session.ds().ok()?;
+    let hit = app.session.hit_pick(&ds.doc, ds.page, app.to_page(pos), 0., true)?;
+    let stack = std::iter::once(hit).chain(ds.doc.ancestors(hit));
+    if stack.clone().any(|id| ds.doc.node(id).is_some_and(|n| n.locked || !n.visible)) {
+        return None;
+    }
+    stack.into_iter().find(|&id| ds.doc.node(id).is_some_and(|n| {
+        n.fills.iter().any(|p| p.visible && matches!(p.kind, figcraft_color::PaintKind::Image(_)))
+    }))
+}
+
+fn begin(app: &mut FigApp, id: NodeId, quick: bool) {
+    let Ok(ds) = app.session.ds() else { return };
     app.ui.repair = Some(Tool {
         uid: ds.uid,
         page: ds.page,
-        id: *id,
+        id,
+        quick,
         doc: ds.doc.clone(),
         brush: false,
         radius: 16.,
@@ -269,6 +301,15 @@ pub fn input(app: &mut FigApp, ui: &Ui, resp: &egui::Response) -> bool {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
         }
         if down && resp.hovered() {
+            if s.quick {
+                let Some(id) = image_at(app, p) else {
+                    app.toast("请在可编辑的位图上开始框选");
+                    app.ui.repair = Some(s);
+                    return true;
+                };
+                if s.id != id { s.crop = None; }
+                s.id = id;
+            }
             let mods = ui.input(|i| i.modifiers);
             s.previous = s.crop.as_ref().filter(|_| mods.shift || mods.alt).map(|c| (c.area, c.mask.clone(), c.src.width() as usize, mods.alt));
             s.path.clear();
@@ -289,9 +330,13 @@ pub fn input(app: &mut FigApp, ui: &Ui, resp: &egui::Response) -> bool {
                 match s.capture(ui.ctx()) {
                     Ok(c) => {
                         s.crop = Some(c);
-                        if !s.ai {
+                        if !s.ai && !s.quick {
                             s.start()
                         }
+                    }
+                    Err(e) if s.quick => {
+                        s.path.clear();
+                        app.toast(e);
                     }
                     Err(e) => s.error = e,
                 }
@@ -335,100 +380,128 @@ pub fn preview(app: &mut FigApp, ui: &Ui, anchor: Rect) {
     let mut apply = false;
     let mut close = false;
     let mut start = false;
-    egui::Window::new("位图修复")
-        .id(egui::Id::unique("bitmap_repair_menu"))
-        .pivot(egui::Align2::CENTER_BOTTOM)
-        .fixed_pos(anchor.center_top() - vec2(0., 12.))
-        .default_width(286.)
-        .collapsible(false)
-        .resizable(false)
-        .vscroll(app.canvas.rect.height() < if s.ai { 920. } else { 400. })
-        .max_height((app.canvas.rect.height() - 120.).max(140.))
-        .show(ctx, |ui| {
-            ui.add_enabled_ui(!busy, |ui| {
-                let mode = s.ai;
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut s.ai, false, "内容识别填充");
-                    ui.selectable_value(&mut s.ai, true, "AI 局部编辑");
+    if s.quick {
+        if s.crop.is_some() && let [a, b] = s.path.as_slice() {
+            let rect = Rect::from_two_pos(app.to_screen(a.0, a.1), app.to_screen(b.0, b.1));
+            let below = rect.bottom() + 78. < anchor.top();
+            let at = if below { rect.center_bottom() + vec2(0., 8.) } else { rect.center_top() - vec2(0., 8.) };
+            egui::Window::new("选区操作")
+                .id(egui::Id::unique("repair_choices"))
+                .title_bar(false)
+                .auto_sized()
+                .pivot(if below { egui::Align2::CENTER_TOP } else { egui::Align2::CENTER_BOTTOM })
+                .fixed_pos(at)
+                .constrain_to(app.canvas.rect)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        if button(ui, "创建内容识别填充", true, true) {
+                            s.quick = false;
+                            s.start();
+                        }
+                        if button(ui, "AI 编辑", false, true) {
+                            s.quick = false;
+                            s.ai = true;
+                        }
+                        if ui.small_button("×").on_hover_text("取消选区 (Esc)").clicked() { close = true; }
+                    });
                 });
-                if mode != s.ai {
-                    s.error.clear();
-                    if let Some(c) = &mut s.crop {
-                        c.result = None;
-                        c.preview = None;
+        }
+    } else {
+        egui::Window::new("位图修复")
+            .id(egui::Id::unique("bitmap_repair_menu"))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(anchor.center_top() - vec2(0., 12.))
+            .default_width(286.)
+            .collapsible(false)
+            .resizable(false)
+            .vscroll(app.canvas.rect.height() < if s.ai { 920. } else { 400. })
+            .max_height((app.canvas.rect.height() - 120.).max(140.))
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(!busy, |ui| {
+                    let mode = s.ai;
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut s.ai, false, "内容识别填充");
+                        ui.selectable_value(&mut s.ai, true, "AI 局部编辑");
+                    });
+                    if mode != s.ai {
+                        s.error.clear();
+                        if let Some(c) = &mut s.crop {
+                            c.result = None;
+                            c.preview = None;
+                        }
                     }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        let was = s.brush;
+                        ui.selectable_value(&mut s.brush, false, "框选");
+                        ui.selectable_value(&mut s.brush, true, "涂抹");
+                        if was != s.brush {
+                            s.path.clear();
+                            s.crop = None
+                        }
+                        if s.brush {
+                            ui.label("半径");
+                            ui.add(egui::DragValue::new(&mut s.radius).range(1.0..=200.));
+                        }
+                    });
+                    if s.ai {
+                        if s.settings.show(ui, app) {
+                            s.error.clear();
+                        }
+                        ui.add(egui::TextEdit::multiline(&mut s.prompt).desired_rows(2).desired_width(266.).hint_text("描述希望修改的内容"));
+                        if let Some(c) = &s.crop {
+                            ui.horizontal(|ui| {
+                                let size = c.original.size_vec2();
+                                ui.image((c.original.id(), size * (84. / size.x.max(size.y))));
+                                ui.vertical(|ui| {
+                                    ui.label(format!("发送范围 {} × {}", c.src.width(), c.src.height()));
+                                    ui.small("包含周边背景、蒙版和提示词");
+                                });
+                            });
+                        } else {
+                            ui.small("在图上选择区域，检查发送范围后再发送。");
+                        }
+                        start = button(
+                            ui,
+                            "发送给模型",
+                            true,
+                            s.crop.is_some()
+                                && !s.prompt.trim().is_empty()
+                                && !s.settings.model.trim().is_empty()
+                                && s.settings.provider.valid_endpoint(&s.settings.url())
+                                && (s.settings.provider == providers::Provider::Custom || !s.settings.key().is_empty()),
+                        );
+                    } else if s.crop.is_none() {
+                        ui.small("框选或涂抹，松手预览。Shift 加选，Option 减选。");
+                    } else if s.crop.as_ref().is_some_and(|c| c.result.is_none()) {
+                        start = button(ui, "本地填充", true, true);
+                    }
+                    if s.crop.as_ref().is_some_and(|c| c.result.is_some()) {
+                        ui.separator();
+                        changed |= ui.add(egui::Slider::new(&mut s.edge, 0.0..=100.).integer().suffix("%").text("边缘融合")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut s.deep, 0.0..=100.).integer().suffix("%").text("深度融合")).changed();
+                        ui.horizontal(|ui| {
+                            changed |= ui.checkbox(&mut s.strict, "仅限选区").changed();
+                            ui.checkbox(&mut s.compare, "查看原图");
+                        });
+                    }
+                });
+                if busy {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(if s.ai { "等待返图…" } else { "本地修复中…" });
+                    });
+                }
+                if !s.error.is_empty() {
+                    ui.label(&s.error);
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
-                    let was = s.brush;
-                    ui.selectable_value(&mut s.brush, false, "框选");
-                    ui.selectable_value(&mut s.brush, true, "涂抹");
-                    if was != s.brush {
-                        s.path.clear();
-                        s.crop = None
-                    }
-                    if s.brush {
-                        ui.label("半径");
-                        ui.add(egui::DragValue::new(&mut s.radius).range(1.0..=200.));
-                    }
+                    close = button(ui, "取消", false, true);
+                    apply = button(ui, "确定", true, !busy && !start && s.crop.as_ref().is_some_and(|c| c.result.is_some()));
                 });
-                if s.ai {
-                    if s.settings.show(ui, app) {
-                        s.error.clear();
-                    }
-                    ui.add(egui::TextEdit::multiline(&mut s.prompt).desired_rows(2).desired_width(266.).hint_text("描述希望修改的内容"));
-                    if let Some(c) = &s.crop {
-                        ui.horizontal(|ui| {
-                            let size = c.original.size_vec2();
-                            ui.image((c.original.id(), size * (84. / size.x.max(size.y))));
-                            ui.vertical(|ui| {
-                                ui.label(format!("发送范围 {} × {}", c.src.width(), c.src.height()));
-                                ui.small("包含周边背景、蒙版和提示词");
-                            });
-                        });
-                    } else {
-                        ui.small("在图上选择区域，检查发送范围后再发送。");
-                    }
-                    start = button(
-                        ui,
-                        "发送给模型",
-                        true,
-                        s.crop.is_some()
-                            && !s.prompt.trim().is_empty()
-                            && !s.settings.model.trim().is_empty()
-                            && s.settings.provider.valid_endpoint(&s.settings.url())
-                            && (s.settings.provider == providers::Provider::Custom || !s.settings.key().is_empty()),
-                    );
-                } else if s.crop.is_none() {
-                    ui.small("框选或涂抹，松手预览。Shift 加选，Option 减选。");
-                } else if s.crop.as_ref().is_some_and(|c| c.result.is_none()) {
-                    start = button(ui, "本地填充", true, true);
-                }
-                if s.crop.as_ref().is_some_and(|c| c.result.is_some()) {
-                    ui.separator();
-                    changed |= ui.add(egui::Slider::new(&mut s.edge, 0.0..=100.).integer().suffix("%").text("边缘融合")).changed();
-                    changed |= ui.add(egui::Slider::new(&mut s.deep, 0.0..=100.).integer().suffix("%").text("深度融合")).changed();
-                    ui.horizontal(|ui| {
-                        changed |= ui.checkbox(&mut s.strict, "仅限选区").changed();
-                        ui.checkbox(&mut s.compare, "查看原图");
-                    });
-                }
             });
-            if busy {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(if s.ai { "等待返图…" } else { "本地修复中…" });
-                });
-            }
-            if !s.error.is_empty() {
-                ui.label(&s.error);
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                close = button(ui, "取消", false, true);
-                apply = button(ui, "确定", true, !busy && !start && s.crop.as_ref().is_some_and(|c| c.result.is_some()));
-            });
-        });
+    }
     if close {
         return;
     }

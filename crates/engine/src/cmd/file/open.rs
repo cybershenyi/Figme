@@ -5,7 +5,7 @@ use super::load::{
 use super::*;
 
 /// How many files File ▸ Open recent keeps.
-pub const MAX_RECENT: usize = 20;
+pub const MAX_RECENT: usize = 1000;
 
 /// How many closed tabs File ▸ Reopen closed tab can bring back.
 pub(crate) const MAX_CLOSED_TABS: usize = 25;

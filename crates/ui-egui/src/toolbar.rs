@@ -339,7 +339,7 @@ fn main_toolbar(app: &mut FigApp, ui: &mut Ui, canvas: Rect, t: &Tokens, groups:
         }
         x += TOOL_CELL + GAP;
         let heal = row.place(Rect::from_center_size(pos2(x + TOOL_CELL / 2., cy), vec2(TOOL_CELL, TOOL_CELL)));
-        if tool_cell(ui, t, heal, "bitmap_repair", Icon::Repair, app.ui.repair.is_some(), "位图修复 · 本地填充 / AI 编辑").clicked() {
+        if tool_cell(ui, t, heal, "bitmap_repair", Icon::Repair, app.ui.repair.is_some(), "位图修复 · 框选 (M) · 本地填充 / AI 编辑").clicked() {
             crate::repair::toggle(app);
         }
         mode_switcher(app, ui, x + TOOL_CELL + GAP, cy, row, t);

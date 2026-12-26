@@ -610,6 +610,12 @@ fn key_event(app: &mut FigApp, key: Key, physical: Option<Key>, m: Modifiers, re
             return true;
         }
     }
+    if key == Key::M && m.is_none() && !app.ui.home
+        && app.session.ds().is_ok_and(|ds| ds.text_edit.is_none() && !figcraft_engine::board::is_board(&ds.doc))
+    {
+        if !repeat { crate::repair::marquee(app); }
+        return true;
+    }
     if crate::actions::key(app, key, m, repeat) { return true; }
     if let Some(b) = lookup_live(app, keymap::Context::Canvas, key, physical, m) {
         // Copy/cut/paste arrive as clipboard events on most platforms.

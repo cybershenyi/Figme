@@ -931,7 +931,7 @@ fn personal_layout(fig: &FigApp) -> craft_menu::Layout {
             let label = menu_item(m.id, m.label).into_owned();
             if m.id == "file.openRecent" {
                 let mut recent = Vec::new();
-                for (i, p) in figcraft_ui_egui::home_recents::listed(&fig.session.prefs.recent_files).enumerate() {
+                for (i, p) in figcraft_ui_egui::home_recents::listed(&fig.session.prefs.recent_files).take(20).enumerate() {
                     let file = std::path::Path::new(p);
                     let name = file.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
                     recent.push(Item::new(format!("personal.recent.{i}").as_str(), name).enabled(file.exists()).into());
