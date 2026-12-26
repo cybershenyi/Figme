@@ -192,11 +192,13 @@ fn a_sections_pill_is_above_the_labels_of_frames_inside_it() {
     // draws last, so pressing where they overlap selects the section.
     let mut s = Session::new();
     let sec = id(s.execute("node.create", &json!({"type": "section", "x": 0, "y": 0, "width": 300, "height": 200, "name": "Marketing"})).unwrap());
-    let f = id(s.execute("frame.create", &json!({"x": 10, "y": 22, "width": 100, "height": 80, "name": "Icon card", "parent": sec})).unwrap());
+    let f = id(s.execute("frame.create", &json!({"x": 10, "y": 0, "width": 100, "height": 80, "name": "Icon card", "parent": sec})).unwrap());
     s.execute("select.none", &json!({})).unwrap();
     let mut u = Ui::new(s);
     u.frame(vec![]);
-    let at = mid(&label(&u, sec));
+    let title = egui::Rect::from_points(&label(&u, sec));
+    assert!(title.bottom() < u.app.to_screen(0., 0.).y, "section title stays outside");
+    let at = title.center();
     let frame_label = egui::Rect::from_points(&label(&u, f));
     assert!(frame_label.contains(at), "the frame's label {frame_label:?} overlaps the pill at {at:?}");
     let order: Vec<NodeId> = u.app.session.tool.labels.iter().map(|(id, _)| *id).collect();

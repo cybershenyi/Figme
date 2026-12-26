@@ -1,5 +1,5 @@
 //! Name labels of top-level frames and sections on the canvas. A frame's name sits just above its
-//! top edge and a section's name is a pill inside its top-left corner; on a rotated frame or
+//! top edge and a section's name is a pill above its top-left corner; on a rotated frame or
 //! section the label runs along the top edge as shown, turned with it, and is cut to the edge's
 //! length. Each label's area goes to the engine (`ToolState::labels`), so pressing a label selects
 //! and drags its frame like pressing the frame itself.
@@ -117,13 +117,14 @@ pub fn draw(app: &FigApp, painter: &Painter, t: &Tokens, doc: &Document, id: Nod
     // Drawn upright at the corner, then turned with the frame.
     let from = painter.add(Shape::Noop);
     let area = if matches!(n.kind, NodeKind::Section { .. }) {
-        // Section titles are pills inside the top-left; a section hiding its contents shows an
+        // Section titles are pills above the top-left; a section hiding its contents shows an
         // eye in its pill and says so in the middle.
         let hidden = n.hides_contents();
         let fg = if selected { Color32::WHITE } else { t.text };
         let eye = if hidden { 16.0 } else { 0.0 };
         let galley = crate::bidi::name_galley(painter, &n.name, semibold(11.0), fg, (edge.len - 16.0 - eye).clamp(20.0, 480.0));
-        let r = Rect::from_min_size(tl, galley.size() + vec2(16.0 + eye, 8.0));
+        let size = galley.size() + vec2(16.0 + eye, 8.0);
+        let r = Rect::from_min_size(tl - vec2(0., size.y + 4.), size);
         // Selected: white text on a fill that carries it and stands out from the page.
         let fill = if selected { crate::theme::accent_fill(t, crate::theme::canvas_page(painter.ctx())) } else { t.hover };
         painter.rect_filled(r, CornerRadius::same(4), fill);
