@@ -90,6 +90,33 @@ pub(super) fn font_rows(
         });
     });
 
+    // Percentages apply to the entire editable layer, including newly typed text.
+    row(ui, 32.0, |ui| {
+        let zh = crate::i18n::current_code().starts_with("zh");
+        for (key, label) in [("textScaleX", if zh { "字宽" } else { "W" }), ("textScaleY", if zh { "字高" } else { "H" })] {
+            let value = app.session.doc().ok().and_then(|doc| {
+                let mut scales = ids.iter().filter_map(|id| doc.node(*id)).map(|n| {
+                    let [a,b,c,d,_,_] = n.transform.as_coeffs();
+                    let ratio = if key == "textScaleX" { a.hypot(b) } else { c.hypot(d) };
+                    (ratio * 10000.).round() / 100.
+                });
+                let first = scales.next()?;
+                scales.all(|x| x == first).then_some(first)
+            });
+            if let Some(edit) = widgets::number_field(ui, Id::unique(key), Lead::Text(label), value, "%", half, 1.) {
+                let (percent, done) = match edit {
+                    FieldEdit::Set(v) => (v, true),
+                    FieldEdit::Scrub(v, done) => (v, done),
+                };
+                let params = json!({"ids":ids,"props":{(key):percent.clamp(1.,1000.)}});
+                if editing || matches!(edit, FieldEdit::Set(_)) {
+                    let _ = app.run("node.set", params);
+                } else {
+                    live(app, label, "node.set", params, done);
+                }
+            }
+        }
+    });
     // Line height + letter spacing.
     row(ui, 32.0, |ui| {
         let lh = uniform(styles, |s| s.line_height);

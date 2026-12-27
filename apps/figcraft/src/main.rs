@@ -40,6 +40,7 @@ mod gamepad;
 mod graphics;
 mod launch_profile;
 mod nightly_session;
+mod release_notice;
 mod process_identity;
 mod profile_root;
 mod projects_store;
@@ -118,6 +119,7 @@ struct App {
     /// earlier session's record stays for the next start to report (a renderer failure before the
     /// first frame must not acknowledge it).
     nightly_notice_pending: bool,
+    release_notice: Option<release_notice::Notice>,
     /// When (app clock) the screens are looked up next.
     monitors_at: f64,
     /// The pen's reader for the main window; `ui` hands its pressure to the canvas.
@@ -246,6 +248,9 @@ impl eframe::App for App {
         });
         #[cfg(any(windows,target_os="macos"))]
         with_app(|fig|export_cards::show(&ctx,frame,fig));
+        if let Some(notice) = &mut self.release_notice {
+            notice.show(&ctx);
+        }
         // This frame drew the queued interrupted-session notice: the interruption is now reported.
         if self.nightly_notice_pending {
             self.nightly_notice_pending = false;
@@ -595,6 +600,7 @@ fn main() -> eframe::Result {
     }
     // This distribution is released independently of upstream and its updater.
     fig.disable_updates();
+    let notices_enabled = !nightly && roots.is_none() && port.is_none();
     let own_roots = roots.clone();
     let files = file_watch::Watch::start(wake(&ctx_slot), roots.clone());
     fig.automation_roots = roots;
@@ -755,6 +761,7 @@ fn main() -> eframe::Result {
                 nightly: exit_record,
                 nightly_notice: exit_notice,
                 nightly_notice_pending,
+                release_notice: if notices_enabled { services::config_dir().map(release_notice::Notice::new) } else { None },
                 monitors_at: 0.0,
                 tablet,
                 // The custom title bar's undecorated window must stay borderless, or its caption

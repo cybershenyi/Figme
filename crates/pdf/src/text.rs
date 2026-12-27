@@ -106,14 +106,13 @@ pub(crate) fn draw_text(ex: &mut Exporter, s: &mut Surface, n: &Node, xf: Affine
                 // The first fill writes the text itself; the rest paint its outlines on top.
                 real_text_written = true;
                 let st = &n.stroke;
-                let stroke = if ex.check_text
-                    && inner.is_empty()
+                // Keep the outline attached to editable text in AI/PDF interchange too.
+                let stroke = if inner.is_empty()
                     && decorations.elements().is_empty()
                     && fills.len() == 1
                     && n.strokes.len() == 1
                     && n.has_visible_stroke()
                     && st.align == figcraft_doc::StrokeAlign::Center
-                    && st.join == figcraft_doc::StrokeJoin::Miter
                     && st.weight > 0.
                     && st.weight.is_finite()
                     && st.dashes.is_empty()
@@ -133,6 +132,11 @@ pub(crate) fn draw_text(ex: &mut Exporter, s: &mut Surface, n: &Node, xf: Affine
                             paint,
                             opacity,
                             width: st.weight as f32,
+                            line_join: match st.join {
+                                figcraft_doc::StrokeJoin::Miter => krilla::paint::LineJoin::Miter,
+                                figcraft_doc::StrokeJoin::Round => krilla::paint::LineJoin::Round,
+                                figcraft_doc::StrokeJoin::Bevel => krilla::paint::LineJoin::Bevel,
+                            },
                             miter_limit: st.miter_limit.max(1.) as f32,
                             ..Default::default()
                         })

@@ -90,8 +90,10 @@ fn painted_quad(w: u32, h: u32, m: Affine, data: &[u8]) -> Option<Quad> {
 
 #[derive(Default)]
 struct Page {
+    ai: bool,
     body: String,
     lines: Vec<Line>,
+    tracked: HashMap<String, (String, f64, f64)>,
     paragraphs: HashMap<String, (String, f64, f64, bool)>,
     fonts: HashMap<u128, String>,
     repairs: HashMap<u128, crate::pdf_faces::Repair>,
@@ -109,14 +111,23 @@ struct Page {
     overflow: bool,
     has_text: bool,
 }
+fn ai_fallback(c: char) -> Option<&'static str> {
+    if c.is_control() || c == char::REPLACEMENT_CHARACTER { return None; }
+    ["SimSun","宋体","Songti SC","Noto Serif CJK SC","Noto Sans CJK SC"].into_iter().find(|family| {
+        figcraft_text::fontdb::find_face(family,"Regular").is_some_and(|face| face.glyph_for(c)!=0)
+    })
+}
+
 impl Page {
     fn mark(&mut self, reason: String, r: Rect) {
         if !r.is_finite() {
             return;
         }
         if let Some((_, b)) = self.marks.iter_mut().rev().take(24).find(|(why, b)| {
-            *why == reason && (b.center().y - r.center().y).abs() < 0.30 * b.height().max(r.height())
+            *why == reason && ((b.center().y - r.center().y).abs() < 0.30 * b.height().max(r.height())
                 && (r.x0 - b.x1).max(b.x0 - r.x1) < 0.75 * r.height().max(4.)
+                || (self.ai && reason.contains("文字可编辑") && (b.center().x-r.center().x).abs()<0.3*r.width()
+                    && (r.y0-b.y1).max(b.y0-r.y1)<0.5*r.width()))
         })
         {
             *b = b.union(r);
@@ -182,6 +193,21 @@ impl Page {
                     && block.iter().any(|l| l.text != first.text && l.end - x > width * 0.95);
                 let content = block.iter().map(|l| l.text.trim_end()).collect::<Vec<_>>().join("\n");
                 self.paragraphs.insert(name, (content, width, step, justified));
+            }
+            // A PDF writer may encode tracking as advances between glyphs.
+            // Preserve measured width instead of inserting font-dependent ASCII spaces.
+            if self.ai && id.is_empty() && (a-1.).abs()<0.001 && b.abs()+c.abs()<0.001 && d>0.99 {
+                let parts: Vec<_> = first.text.split(' ').collect();
+                if parts.len() >= 3 && parts.iter().all(|part| part.chars().count()==1 &&
+                    matches!(part.chars().next(), Some('\u{3400}'..='\u{9fff}'))) {
+                    let width = first.end-x;
+                    let spacing = (width - first.size * parts.len() as f64)/(parts.len()-1) as f64;
+                    if (0.16..=0.56).contains(&(spacing/first.size)) {
+                        let name = format!("aitracked{}",self.tracked.len());
+                        id = format!("id='{name}'");
+                        self.tracked.insert(name,(parts.concat(),width,spacing));
+                    }
+                }
             }
             let _ = write!(
                 self.body,
@@ -310,6 +336,7 @@ impl<'a> Device<'a> for Page {
         }
         let mut unicode = g.as_unicode();
         let mut original = None;
+        let mut replacement = None;
         if let Glyph::Outline(o) = g {
             let key = o.font_cache_key();
             let entry = self.embedded.entry(key).or_insert_with(|| {
@@ -338,14 +365,19 @@ impl<'a> Device<'a> for Page {
             {
                 r.record(c, gid);
             }
-            if let Some(subset) = entry {
+            if self.ai && mapped.is_some() && o.font_data().is_some_and(|f| f.postscript_name.as_deref().is_some_and(|n| n.contains("AdobeSong"))) {
+                replacement = mapped.and_then(ai_fallback);
+                original = replacement.map(str::to_owned);
+            } else if let Some(subset) = entry {
                 if let Some(c) =
                     mapped.filter(|&c| gid != 0 && subset.face.glyph_for(c) == gid).or_else(|| subset.reverse.get(&gid).copied().flatten())
                 {
                     unicode = Some(BfString::Char(c));
                     original = Some(subset.face.family.clone());
                 } else if mapped.is_some() && !subset.reverse.is_empty() {
-                    unicode = None;
+                    replacement = mapped.filter(|_| self.ai).and_then(ai_fallback);
+                    original = replacement.map(str::to_owned);
+                    if original.is_none() { unicode = None; }
                 }
             }
         }
@@ -429,10 +461,13 @@ impl<'a> Device<'a> for Page {
                         let style = if data.as_ref().is_some_and(|f| f.is_italic) { "italic" } else { "normal" };
                         format!(r#"font-family="{}" font-weight="{weight}" font-style="{style}""#, xml(&family))
                     });
-                    let face = face.clone();
+                    let mut face = face.clone();
                     if self.substitutes.contains_key(&o.font_cache_key()) && o.font_data().is_some_and(|f| f.embedded) {
                         let path = o.outline();
-                        if !path.is_empty() {
+                        if self.ai && let Some(family) = text.chars().next().and_then(ai_fallback) {
+                            replacement = Some(family);
+                            face = format!(r#"font-family="{family}""#);
+                        } else if !path.is_empty() {
                             self.mark("已保留原字形轮廓，此处不能直接改字".into(), m.transform_rect_bbox(path.bounding_box()));
                             self.draw_path(
                                 &path,
@@ -456,8 +491,13 @@ impl<'a> Device<'a> for Page {
         } else {
             format!("{face} {}", self.paint(p, "fill"))
         };
-        let width = width.unwrap_or(500.) as f64 * a;
-        if let Glyph::Outline(o) = g
+        let rotated = replacement.is_some() && b > 0. && a.abs() < 0.00001;
+        let width = width.unwrap_or(500.) as f64 * if rotated { b } else { a };
+        let (along, across) = if rotated { (y,x) } else { (x,y) };
+        if let Some(family) = replacement {
+            let bounds = m.transform_rect_bbox(Rect::new(0., -180., width.abs().max(size*0.3)*1000./size, 900.));
+            self.mark(format!("已替换为 {family}，文字可编辑，请核对"), bounds);
+        } else if let Glyph::Outline(o) = g
             && let Some(name) = self.substitutes.get(&o.font_cache_key())
         {
             self.mark(
@@ -470,21 +510,20 @@ impl<'a> Device<'a> for Page {
         self.has_text = true;
         let next = self.lines.len();
         if let Some(l) = self.lines.last_mut() {
-            let [_, _, _, _, _, ly] = l.m.as_coeffs();
-            let gap = (x - l.end) / size;
+            let [_, _, _, _, lx, ly] = l.m.as_coeffs();
+            let gap = (along - l.end) / size;
             if l.attrs == attrs
                 && (l.size - size).abs() < 0.02
-                && (ly - y).abs() < size * 0.08
+                && (across - if rotated { lx } else { ly }).abs() < size * 0.08
                 && (-0.26..0.56).contains(&gap)
-                && a > 0.
-                && b.abs() < 0.00001
+                && (rotated || (a > 0. && b.abs() < 0.00001))
                 && l.m.as_coeffs()[..4] == norm.as_coeffs()[..4]
             {
                 if gap > 0.16 && !text.starts_with(' ') && !l.text.ends_with(' ') {
                     l.text.push(' ')
                 }
                 l.text.push_str(&text);
-                l.end = x + width;
+                l.end = along + width;
                 if matches!(mode, pdf::GlyphDrawMode::Fill) {
                     self.fill_lines.insert(key, next - 1);
                 }
@@ -494,7 +533,7 @@ impl<'a> Device<'a> for Page {
         if matches!(mode, pdf::GlyphDrawMode::Fill) {
             self.fill_lines.insert(key, next);
         }
-        self.lines.push(Line { m: norm, size, attrs, stroke: String::new(), end: x + width, text });
+        self.lines.push(Line { m: norm, size, attrs, stroke: String::new(), end: along + width, text });
     }
     fn draw_image(&mut self, img: pdf::Image<'a, '_>, m: Affine) {
         if self.full() {
@@ -550,7 +589,165 @@ impl<'a> Device<'a> for Page {
     }
 }
 
-pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, mut x: f64, y: f64) -> Result<Value> {
+mod ai;
+
+// Some Illustrator headings alternate individual text glyphs and their stroke-only
+// paths. Only collapse uniform runs on the same baseline, never across a container.
+fn join_ai_letters(doc: &mut figcraft_doc::Document, parent: figcraft_doc::NodeId) -> Result<()> {
+    use figcraft_doc::{Node, NodeKind};
+    fn letter(n: &Node) -> Option<&figcraft_doc::TextData> {
+        let NodeKind::Text(t) = &n.kind else {
+            return None;
+        };
+        let mut chars = t.characters.chars();
+        if !matches!(chars.next()?, '\u{3400}'..='\u{9fff}')
+            || chars.next().is_some()
+            || !t.runs.is_empty()
+            || n.transform.as_coeffs()[..4] != [1., 0., 0., 1.]
+            || !n.effects.is_empty()
+            || (n.width - t.style.font_size).abs() > 0.2
+            || !n.visible
+        {
+            return None;
+        }
+        Some(t)
+    }
+    // Illustrator can paint a glyph and then stroke its outline independently.
+    // Resolve that pair even for isolated glyphs, before considering text runs.
+    fn outline(n: &Node, v: &Node) -> bool {
+        let NodeKind::Text(t) = &n.kind else { return false };
+        let mut chars = t.characters.chars();
+        let Some(ch) = chars.next() else { return false };
+        let [a, b, c, d, x, y] = n.transform.as_coeffs();
+        let [e, f, g, h, u, w] = v.transform.as_coeffs();
+        if chars.next().is_some() || !t.runs.is_empty() || !t.style.font_family.starts_with("PDF-")
+            || [a, b, c, d] != [1., 0., 0., 1.] || [e, f, g, h] != [a, b, c, d]
+            || !matches!(v.kind, NodeKind::Vector { .. }) || !v.fills.is_empty()
+            || n.fills.is_empty() || !n.strokes.is_empty() || v.strokes != n.fills
+            || !n.visible || !v.visible || v.opacity != n.opacity || v.blend != n.blend
+            || !v.effects.is_empty() || !n.effects.is_empty() || !v.children.is_empty()
+            || !v.stroke.dashes.is_empty() || v.stroke.weight >= t.style.font_size * 0.09
+        {
+            return false;
+        }
+        let Some(face) = figcraft_text::fontdb::find_face(&t.style.font_family, &t.style.font_style) else { return false };
+        let gid = face.glyph_for(ch);
+        if gid == 0 { return false; }
+        let path = face.outline(gid);
+        let bounds = path.bounding_box();
+        let scale = t.style.font_size / face.upem;
+        let tolerance = (t.style.font_size * 0.012).clamp(0.08, 0.45);
+        !path.is_empty()
+            && (u - x - bounds.x0 * scale).abs() <= tolerance
+            && (v.width - bounds.width() * scale).abs() <= tolerance
+            && (v.height - bounds.height() * scale).abs() <= tolerance
+            && (w - y - (face.ascent + bounds.y0) * scale).abs() <= t.style.font_size * 0.12
+    }
+    let original = doc.get(parent)?.children.clone();
+    for pair in original.windows(2) {
+        let Some(n) = doc.node(pair[0]) else { continue };
+        let v = doc.get(pair[1])?;
+        if outline(n, v) {
+            let props = v.stroke.clone();
+            let paints = v.strokes.clone();
+            let text = doc.get_mut(pair[0])?;
+            text.stroke = props;
+            text.strokes = paints;
+            doc.remove(pair[1])?;
+        }
+    }
+    let children = doc.get(parent)?.children.clone();
+    let mut i = 0;
+    while i < children.len() {
+        let first = doc.get(children[i])?;
+        let Some(text) = letter(first) else {
+            i += 1;
+            continue;
+        };
+        let [_, _, _, _, x, y] = first.transform.as_coeffs();
+        let mut content = text.characters.clone();
+        let mut step = 0.;
+        let mut end = i + 1;
+        while end < children.len() && end - i < 512 {
+            let next = doc.get(children[end])?;
+            let Some(t) = letter(next) else { break };
+            let [_, _, _, _, u, v] = next.transform.as_coeffs();
+            if text.style != t.style
+                || next.fills != first.fills
+                || first.strokes != next.strokes
+                || first.stroke != next.stroke
+                || first.opacity != next.opacity
+                || first.blend != next.blend
+                || (v - y).abs() > 0.15
+            {
+                break;
+            }
+            let j = (end - i) as f64;
+            if j == 1. {
+                step = u - x;
+            }
+            if !(0.92..=1.56).contains(&(step / first.width)) || (u - x - j * step).abs() > 0.2 {
+                break;
+            }
+            content.push_str(&t.characters);
+            end += 1;
+        }
+        let count = end - i;
+        if count < 2 || (count < 3 && first.strokes.is_empty()) {
+            i += 1;
+            continue;
+        }
+        let n = doc.get_mut(children[i])?;
+        if let NodeKind::Text(t) = &mut n.kind {
+            t.style.letter_spacing = figcraft_doc::LetterSpacing::Pixels(step - n.width);
+            t.auto_resize = figcraft_doc::TextAutoResize::WidthAndHeight;
+            n.width += step * (count - 1) as f64;
+            n.name = content.chars().take(48).collect();
+            t.characters = content;
+        }
+        for &id in &children[i + 1..end] {
+            doc.remove(id)?;
+        }
+        i = end;
+    }
+    // A round-trip through PDF may already have a whole word in the first
+    // text object, with a separate embedded Latin subset for the colon.
+    let joined = doc.get(parent)?.children.clone();
+    for pair in joined.windows(2) {
+        let Some(first) = doc.node(pair[0]) else { continue };
+        let mark = doc.get(pair[1])?;
+        let (NodeKind::Text(text), NodeKind::Text(td)) = (&first.kind, &mark.kind) else { continue };
+        let [a, b, c, d, x, y] = first.transform.as_coeffs();
+        let [e, f, g, h, mx, my] = mark.transform.as_coeffs();
+        if !matches!(td.characters.as_str(), ":" | "：") || !td.runs.is_empty() || !text.runs.is_empty()
+            || first.strokes.is_empty() || !first.visible || !first.effects.is_empty() || !mark.visible || !mark.effects.is_empty()
+            || [a,b,c,d] != [1.,0.,0.,1.] || [a,b,c,d] != [e,f,g,h]
+            || mark.opacity != first.opacity || mark.blend != first.blend || mark.strokes != first.strokes
+            || mark.stroke != first.stroke || mark.fills != first.fills || td.style.font_size != text.style.font_size
+            || (mx - x - first.width).abs() >= 0.15 || (my - y).abs() >= 0.15
+            || !text.characters.chars().all(|ch| matches!(ch, '\u{3400}'..='\u{9fff}'))
+        {
+            continue;
+        }
+        let start = text.characters.chars().count();
+        if (first.width - text.style.font_size * start as f64).abs() > 0.15 { continue; }
+        let run = figcraft_doc::StyleRun { start, end: start + 1, style: td.style.clone() };
+        let suffix = td.characters.clone();
+        let width = mark.width;
+        let n = doc.get_mut(pair[0])?;
+        if let NodeKind::Text(t) = &mut n.kind {
+            t.characters.push_str(&suffix);
+            t.runs.push(run);
+            n.width += width;
+            n.name = t.characters.chars().take(48).collect();
+        }
+        doc.remove(pair[1])?;
+    }
+    Ok(())
+}
+
+
+pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, ai: bool, mut x: f64, y: f64) -> Result<Value> {
     let err = |e: String| EngineError::Other(format!("PDF 导入失败 · {e}"));
     if bytes.len() > 128 * 1024 * 1024 {
         return Err(err("文件超过 128 MB".into()));
@@ -567,6 +764,16 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
     let mut warnings = Vec::new();
     let mut locations = Vec::new();
     figcraft_text::scan_system_fonts();
+    let origin = (x,y);
+    let layout = if ai && !s.prefs.pdf_fit_a4 {
+        ai::layout(&input).filter(|boards| boards.iter().zip(input.pages().iter()).all(|(board,page)| {
+            let (w,h) = page.render_dimensions();
+            (board.rect.width()-f64::from(w)).abs()<1. && (board.rect.height()-f64::from(h)).abs()<1.
+        }))
+    } else { None };
+    if ai && layout.is_none() && input.pages().len()>1 {
+        warnings.push("未应用原始画板布局，已按页码横向排列".to_string());
+    }
     let mut total = 0;
     for (i, page) in input.pages().iter().enumerate() {
         let tx = page.initial_transform(true).to_kurbo();
@@ -575,7 +782,14 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
         let (w, h) = (f64::from(w), f64::from(h));
         // Compare the original boxes before rounding near-A4 sizes for display.
         let cropped = (media.width() - w).abs() > 0.01 || (media.height() - h).abs() > 0.01;
-        let (w, h) = if (w - 595.).abs() < 1. && (h - 842.).abs() < 1. {
+        let board = layout.as_ref().map(|v| &v[i]);
+        let y = if let Some(v) = &layout {
+            x = origin.0 + v[i].rect.x0 - v[0].rect.x0;
+            origin.1 + v[i].rect.y0 - v[0].rect.y0
+        } else { origin.1 };
+        let (w, h) = if let Some(b) = board {
+            (b.rect.width(), b.rect.height())
+        } else if (w - 595.).abs() < 1. && (h - 842.).abs() < 1. {
             (595., 842.)
         } else if (h - 595.).abs() < 1. && (w - 842.).abs() < 1. {
             (842., 595.)
@@ -594,7 +808,7 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
                 pdf::InterpreterSettings::default(),
             )
         };
-        let mut dev = Page::default();
+        let mut dev = Page { ai, ..Page::default() };
         craft_pdf::interpret_page(page, &mut make_ctx(), &mut dev).map_err(|e| err(e.to_string()))?;
         // Replay only when a missing character table was actually reconstructed.
         let mut repaired = false;
@@ -607,7 +821,7 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
             }
         }
         if repaired {
-            dev = Page { embedded: std::mem::take(&mut dev.embedded), ..Page::default() };
+            dev = Page { ai, embedded: std::mem::take(&mut dev.embedded), ..Page::default() };
             craft_pdf::interpret_page(page, &mut make_ctx(), &mut dev).map_err(|e| err(e.to_string()))?;
         }
         dev.flush();
@@ -622,7 +836,7 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
             r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w}" height="{h}">{}</svg>"#,
             dev.body
         );
-        let name = format!("{stem} · {:02}", i + 1);
+        let name = board.filter(|b| !b.name.is_empty()).map(|b| b.name.clone()).unwrap_or_else(|| format!("{stem} · {:02}", i + 1));
         let result = figcraft_svg::import_svg_with_notes(&mut doc, svg.as_bytes(), parent, x, y, &name).map_err(|e| err(e.to_string()))?;
         warnings.extend(result.notes.into_iter().map(|n| format!("第 {} 页 · {n}", i + 1)));
         if dev.approx && dev.marks.is_empty() {
@@ -637,10 +851,21 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
             n.fills = vec![figcraft_color::Paint::solid(figcraft_color::Color::WHITE)];
             n.clip = true;
         }
+        if ai { join_ai_letters(&mut doc, id)?; }
         let mut todo = vec![id];
         while let Some(key) = todo.pop() {
             let Some(n) = doc.node_mut(key) else { continue };
             todo.extend(n.children.iter().copied());
+            if let NodeKind::Text(td) = &mut n.kind
+                && let Some((text, width, spacing)) = dev.tracked.remove(&n.name)
+            {
+                n.name = text.chars().take(48).collect();
+                td.characters = text;
+                td.runs.clear();
+                td.auto_resize = figcraft_doc::TextAutoResize::WidthAndHeight;
+                td.style.letter_spacing = figcraft_doc::LetterSpacing::Pixels(spacing);
+                n.width = width;
+            }
             if let NodeKind::Text(td) = &mut n.kind
                 && let Some((text, width, step, justified)) = dev.paragraphs.remove(&n.name)
             {

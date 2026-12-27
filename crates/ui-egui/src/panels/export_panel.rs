@@ -112,7 +112,7 @@ fn merged_pdf(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId]) {
     let title = if cn { "合并导出 PDF" } else { "Merge to PDF" };
     ui.add_space(12.);
     ui.separator();
-    ui.strong(title);
+    ui.strong(if cn { "导出画板" } else { "Export frames" });
     let key = ui.scope_id().with(("editable_pdf", app.session.ds().ok().map(|d| d.uid)));
     let mut order = ui.data(|d| d.get_temp::<Vec<NodeId>>(key)).unwrap_or_default();
     if order.len() != sel.len() || order.iter().any(|i| !sel.contains(i)) {
@@ -175,16 +175,35 @@ fn merged_pdf(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId]) {
     } else if ui.checkbox(&mut omit, if cn {"不包含文档元数据"} else {"Omit document metadata"}).changed(){
         ui.data_mut(|d| d.insert_temp(omit_key,omit));
     }
-    if wide_button(ui, title) {
+    widgets::note(ui, if cn { "PDF 每个画板一页，保留可编辑文字" } else { "PDF · One frame per page · Editable text" }, Tokens::get(ui.ctx()).text_secondary);
+    let pdf_clicked = wide_button(ui, title);
+    let ai_title = if cn { "导出 AI（PDF 兼容）" } else { "Export AI (PDF compatible)" };
+    let ai = !app.services.downloads() && wide_button(ui, ai_title);
+    if !app.services.downloads() {
+        widgets::note(ui, if cn { "AI 采用 PDF 兼容格式，部分文字可能转曲，不含原生 AI 图层。" } else { "PDF content only. Text may be outlined. No native AI layers." }, Tokens::get(ui.ctx()).text_secondary);
+    }
+    let vc_title = if cn { "导出 VectorCraft 工程" } else { "Export VectorCraft project" };
+    let vc = cfg!(target_os = "macos") && !app.services.downloads() && wide_button(ui, vc_title);
+    if cfg!(target_os = "macos") && !app.services.downloads() {
+        widgets::note(ui, if cn { "需安装 VectorCraft，通过 PDF 转换，文字可能转曲。" } else { "Requires VectorCraft. Converted via PDF, text may be outlined." }, Tokens::get(ui.ctx()).text_secondary);
+    }
+    if pdf_clicked || ai || vc {
+        let title = if vc { vc_title } else if ai { ai_title } else { title };
+        let suffix = if vc { "vectorcraft" } else if ai { "ai" } else { "pdf" };
         let names:Vec<_>=sel.iter().filter_map(|id|doc.node(*id).map(|n|n.name.as_str())).collect();
         let filename=pdf_name(names.first().copied().unwrap_or("Frames"),&names);
-        let mut params = json!({"ids":order,"compact":compact,"omitMetadata":omit});
+        let filename = if ai || vc { format!("{}-Figme.{suffix}", filename.trim_end_matches(".pdf")) } else { filename };
+        let mut params = json!({"ids":order,"compact":!ai && compact,"omitMetadata":ai || omit});
         if app.services.downloads() {
             if let Some(data) = app.run("file.exportFramesPdf", params) {
                 app.download(&filename, &data);
             }
         } else {
-            app.pick_export(title, &filename, &["pdf"], move |app, path| {
+            app.pick_export(title, &filename, &[suffix], move |app, path| {
+                if (ai || vc) && !path.extension().is_some_and(|e| e.eq_ignore_ascii_case(suffix)) {
+                    app.toast(if cn { format!("请使用 .{suffix} 扩展名") } else { format!("Use the .{suffix} extension") });
+                    return;
+                }
                 params["path"] = json!(path.to_string_lossy());
                 if app.run("file.exportFramesPdf", params).is_some() {
                     app.toast(trf("Exported {name}", &[("name", &path.to_string_lossy())]));
@@ -192,7 +211,7 @@ fn merged_pdf(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId]) {
             });
         }
     }
-    widgets::note(ui, if cn { "每个画板一页，保留可编辑文字" } else { "One frame per page · Editable text" }, Tokens::get(ui.ctx()).text_secondary);
+
 }
 
 pub fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &[NodeId]) {
@@ -841,23 +860,38 @@ pub(crate) fn quick_png(app: &mut FigApp) {
     use base64::Engine as _;
     if figcraft_engine::file_access::automated() || app.pending_dialog.is_some() { return; }
     let Ok(ds) = app.session.ds() else { return };
-    let Some(id) = quick_target(&ds.doc, ds.page, &ds.selection) else {
-        app.toast("请先选中一个画板或其中的图层");
-        return;
+    let ids = if ds.selection.len() > 1 && ds.selection.iter().all(|&id| {
+        ds.doc.node(id).is_some_and(|n| matches!(n.kind, NodeKind::Frame))
+    }) {
+        ds.selection.iter().copied().filter(|&id| ds.doc.node(id).is_some_and(|n| n.visible)).collect::<Vec<_>>()
+    } else {
+        quick_target(&ds.doc, ds.page, &ds.selection).into_iter().collect()
     };
-    let name = ds.doc.node(id).unwrap().name.clone();
-    let Some(data) = app.run("file.export", json!({"ids":[id],"format":"png","scale":1.0})) else { return };
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data["data"].as_str().unwrap_or_default()) else {
-        app.toast("无法读取 PNG 数据");
-        return;
-    };
-    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        app.toast("未生成 PNG 图片");
+    if ids.is_empty() {
+        app.toast("请选中可见画板或同一画板内的图层");
         return;
     }
+    let total = ids.len();
     let dir = app.ui.last_export_dir.clone().filter(|d| d.is_dir()).unwrap_or_else(std::env::temp_dir);
-    match write_quick_png(&dir, &name, &bytes) {
-        Ok(path) => app.ui.recent_exports.push(path),
-        Err(e) => app.toast(format!("极速导出失败，{e}")),
+    let mut saved = 0;
+    for id in ids {
+        let Some(name) = app.session.ds().ok().and_then(|ds| ds.doc.node(id).map(|n| n.name.clone())) else { continue };
+        let Some(data) = app.run("file.export", json!({"ids":[id],"format":"png","scale":1.0})) else { continue };
+        let Some(bytes) = data["data"].as_str()
+            .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
+            .filter(|b| b.starts_with(b"\x89PNG\r\n\x1a\n")) else {
+            app.toast("未生成有效的 PNG 图片");
+            continue;
+        };
+        match write_quick_png(&dir, &name, &bytes) {
+            Ok(path) => {
+                app.ui.recent_exports.push(path);
+                saved += 1;
+            }
+            Err(e) => app.toast(format!("极速导出失败，{e}")),
+        }
+    }
+    if total > 1 {
+        app.toast(format!("极速导出完成，已保存 {saved}/{total} 张 PNG"));
     }
 }

@@ -559,6 +559,10 @@ fn selection_overlay(
             4
         };
         let q = b.map(|p| app.to_screen(p.x, p.y));
+        // Outlined text is a single vector. Join its handles without obscuring the path.
+        if handles == 4 && sel.len() == 1 && doc.node(sel[0]).is_some_and(|n| matches!(n.kind, NodeKind::Vector { .. })) {
+            quad(painter, q, stroke(col.gamma_multiply(0.58), 1.0));
+        }
         size_label = transform_box(app, painter, q, col, sel.len() > 1, handles, (!measuring && connector.is_none()).then_some(label));
         if width_only && !(cropping || measuring || app.session.tool.dev_mode || geo.locked) {
             // Edges run top, right, bottom, left from the corners tl, tr, br, bl.

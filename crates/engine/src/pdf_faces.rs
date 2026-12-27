@@ -49,27 +49,39 @@ pub(crate) fn subset(data: &[u8]) -> Option<Subset> {
 }
 
 pub(crate) fn save(doc: &mut Document, face: &Face) {
-    let id = format!("{PREFIX}{}", face.family);
-    doc.plugin_data
-        .entry(id)
-        .or_insert_with(|| face.bytes.data().chunks(45000).enumerate().map(|(i, c)| (format!("{i:04}"), STANDARD.encode(c))).collect());
+    // Each store is capped at 256 KiB including base64 and keys. Larger stores
+    // are discarded on reopen, even when each individual chunk is legal.
+    for (i, part) in face.bytes.data().chunks(180000).enumerate() {
+        let id = part_key(&face.family, i);
+        if !doc.plugin_data.contains_key(&id) && doc.plugin_data.len() >= 256 {
+            break;
+        }
+        doc.plugin_data.entry(id).or_insert_with(|| part.chunks(45000).enumerate().map(|(j, c)| (format!("{j:04}"), STANDARD.encode(c))).collect());
+    }
+}
+
+fn part_key(name: &str, i: usize) -> String {
+    if i == 0 { format!("{PREFIX}{name}") } else { format!("{PREFIX}{name}.part{i}") }
 }
 
 pub(crate) fn restore(doc: &Document) {
-    for (key, chunks) in doc.plugin_data.iter().filter(|(k, _)| k.starts_with(PREFIX)).take(128) {
+    for key in doc.plugin_data.keys().filter(|k| k.starts_with(PREFIX) && !k[PREFIX.len()..].contains('.')).take(128) {
         let name = &key[PREFIX.len()..];
-        if fontdb::has_family(name) || chunks.len() > MAX.div_ceil(45000) {
+        if fontdb::has_family(name) {
             continue;
         }
         let mut bytes = Vec::new();
-        for c in chunks.values() {
-            if c.len() > 60000 || STANDARD.decode_vec(c, &mut bytes).is_err() {
-                bytes.clear();
+        for i in 0..MAX.div_ceil(180000) {
+            let Some(chunks) = doc.plugin_data.get(&part_key(name, i)) else { break };
+            if chunks.len() > MAX.div_ceil(45000)
+                || chunks.values().any(|c| c.len() > 60000 || STANDARD.decode_vec(c, &mut bytes).is_err() || bytes.len() > MAX)
+            {
                 break;
             }
-        }
-        if family(&bytes) == name {
-            let _ = subset(&bytes);
+            if family(&bytes) == name {
+                let _ = subset(&bytes);
+                break;
+            }
         }
     }
 }

@@ -86,30 +86,7 @@ pub fn input(app: &mut FigApp, ui: &Ui, resp: &egui::Response) -> bool {
     true
 }
 
-fn filtered(src: &figcraft_render::Pixmap, q: u32, grain: u32) -> Option<figcraft_render::Pixmap> {
-    let (w, h) = (src.width(), src.height());
-    let mut dst = figcraft_render::Pixmap::new(w, h)?;
-    let mut rgb = Vec::with_capacity(w as usize * h as usize * 3);
-    for px in src.data().chunks_exact(4) {
-        let a = u32::from(px[3]).max(1);
-        for c in &px[..3] {
-            rgb.push(((u32::from(*c) * 255 + a / 2) / a).min(255) as u8);
-        }
-    }
-    let mut bytes = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, q as u8).encode(&rgb, w, h, image::ExtendedColorType::Rgb8).ok()?;
-    let full = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).ok()?.into_rgb8();
-    let mut seed = 12345u32;
-    for ((p, v), src_px) in dst.data_mut().chunks_exact_mut(4).zip(full.pixels()).zip(src.data().chunks_exact(4)) {
-        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        let delta = ((seed >> 24) as i32 - 128) * grain as i32 / 128;
-        for i in 0..3 {
-            p[i] = (((v[i] as i32 + delta).clamp(0, 255) * src_px[3] as i32 + 127) / 255) as u8;
-        }
-        p[3] = src_px[3];
-    }
-    Some(dst)
-}
+use figcraft_engine::cmd::create::filtered;
 pub fn finish(app: &mut FigApp) {
     if let Some(state) = app.ui.quality.take()
         && Some(state.target) == target(app)

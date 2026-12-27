@@ -702,7 +702,7 @@ fn dialog(title: &str) -> rfd::AsyncFileDialog {
 // Keep PDF saves independent of AppKit's sheet dismissal animation. The
 // app's pending picker pins the target document until completion.
 #[cfg(target_os = "macos")]
-fn pdf_panel(title: &str, name: &str, folder: Option<PathBuf>) -> DialogFuture {
+fn pdf_panel(extension: &'static str, title: &str, name: &str, folder: Option<PathBuf>) -> DialogFuture {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
     use objc2_foundation::{NSArray, NSString, NSURL};
@@ -712,7 +712,7 @@ fn pdf_panel(title: &str, name: &str, folder: Option<PathBuf>) -> DialogFuture {
     panel.setTitle(Some(&NSString::from_str(title)));
     panel.setNameFieldStringValue(&NSString::from_str(name));
     #[allow(deprecated)]
-    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str("pdf")])));
+    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str(extension)])));
     if let Some(dir) = folder.as_ref().and_then(|p| p.to_str()) {
         panel.setDirectoryURL(Some(&NSURL::fileURLWithPath_isDirectory(&NSString::from_str(dir), true)));
     }
@@ -865,9 +865,9 @@ impl Services for Desktop {
     }
     fn pick_save(&mut self, title: &str, name: &str, exts: &[&str]) -> DialogFuture {
         #[cfg(target_os = "macos")]
-        if exts == ["pdf"] {
+        if exts == ["pdf"] || exts == ["ai"] {
             let folder = start_folder(self.last_folder.lock().ok().and_then(|l| l.clone()));
-            return remembering(self.last_folder.clone(), pdf_panel(title, name, folder), false);
+            return remembering(self.last_folder.clone(), pdf_panel(if exts == ["ai"] { "ai" } else { "pdf" }, title, name, folder), false);
         }
         let mut dialog = self.dialog_in_last_folder(title).set_file_name(name);
         for (label, extensions) in save_filters(exts) {

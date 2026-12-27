@@ -119,6 +119,13 @@
       <key>LSItemContentTypes</key>
       <array><string>ai.storyteller.figcraft.document</string></array>
     </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Illustrator (PDF compatible)</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>com.adobe.illustrator.ai-image</string></array>
+      <key>CFBundleTypeExtensions</key><array><string>ai</string></array>
+    </dict>
     <!-- Offered under "Open With", never forced as the default. -->
     <dict>
       <key>CFBundleTypeName</key>

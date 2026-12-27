@@ -9,7 +9,7 @@ use super::{CommandSpec, ok};
 use crate::params::{boolean, get, id_of, num, num_or, req_id, req_num, req_targets, string};
 use crate::{Result, Session, bad, spec};
 
-const ALIGN_PARAMS: &str = "{ids?, perParent? (each layer to its own parent frame, as Shift with the align buttons)} (in vector edit mode without ids: the selected points, and nothing moves with none selected)";
+const ALIGN_PARAMS: &str = "{ids?, keyObject? (selected reference layer id, stays fixed), perParent? (each layer to its own parent frame, as Shift with the align buttons)} (in vector edit mode without ids: the selected points, and nothing moves with none selected)";
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -226,12 +226,16 @@ fn align(s: &mut Session, p: &Value, a: Al) -> Result<Value> {
         return r;
     }
     let ids = req_targets("align", s, p)?;
-    let key = s.ds()?.align_key.filter(|_| {
+    let explicit = crate::params::opt_id("align", p, "keyObject")?;
+    let key = explicit.or(s.ds()?.align_key.filter(|_| {
         let selected = s.selection();
         ids.len() == selected.len() && ids.iter().all(|id| selected.contains(id))
-    });
+    }));
     let doc = s.doc_mut()?;
     let ids = roots(doc, &ids);
+    if explicit.is_some_and(|key| ids.len() < 2 || !ids.contains(&key) || boolean(p, "perParent") == Some(true)) {
+        return Err(bad("align", "keyObject must be one of at least two root targets, without perParent"));
+    }
     // Targets are taken before anything moves: moving a layer resizes a group around it.
     let targets: Vec<(NodeId, Rect)> = if boolean(p, "perParent") == Some(true) {
         ids.iter().filter_map(|&i| Some((i, parent_target(doc, i)?))).collect()

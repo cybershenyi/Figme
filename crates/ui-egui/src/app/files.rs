@@ -186,7 +186,7 @@ impl FigApp {
             exts.iter().chain(figcraft_format::raw::openable_extensions()).chain(&figcraft_format::video::EXTENSIONS).copied().collect();
         if !place {
             #[cfg(any(windows,target_os = "macos"))]
-            exts.extend(["pdf","doc","docx"]);
+            exts.extend(["pdf","ai","doc","docx"]);
             if self.session.doc().is_ok_and(figcraft_engine::board::is_board) {
                 exts.push("csv");
             }

@@ -110,6 +110,7 @@ pub fn specs() -> Vec<CommandSpec> {
             true,
             |s, p| create_kind(s, p, "vector")
         ),
+        spec!("image.regionQuality", "Region quality", "{x,y,width,height,quality? (1–100),grain? (0–100)} → bitmap copy of a page region", true, region_quality),
         spec!(
             "image.place",
             "Place image",
@@ -686,6 +687,52 @@ fn drag_end(cmd: &str, p: &Value) -> Result<Option<Point>> {
 pub fn image_to_place(bytes: Vec<u8>) -> std::result::Result<figcraft_doc::ImageData, String> {
     let (bytes, w, h) = figcraft_format::prepare_image(bytes).map_err(|e| e.to_string())?;
     Ok(figcraft_doc::ImageData::new(std::sync::Arc::new(bytes), w, h))
+}
+
+fn region_quality(s: &mut Session, p: &Value) -> Result<Value> {
+    use base64::Engine as _;
+    let cmd = "image.regionQuality";
+    let field = |k| crate::params::req_num(cmd, p, k);
+    let (x, y, w, h) = (field("x")?, field("y")?, field("width")?, field("height")?);
+    let q = num_or(p, "quality", 70.);
+    let grain = num_or(p, "grain", 0.);
+    if !(1.0..=8192.).contains(&w) || !(1.0..=8192.).contains(&h) || w*h > 16000000.
+        || !(1.0..=100.).contains(&q) || !(0.0..=100.).contains(&grain) {
+        return Err(bad(cmd,"Invalid region size, quality or grain"));
+    }
+    let doc = s.doc()?;
+    let area = figcraft_geom::Rect::new(x,y,x+w,y+h);
+    let pix = figcraft_render::render_area(doc, &doc.get(s.page()?)?.children, area, 1.)
+        .and_then(|src| filtered(&src, q.round() as u32, grain.round() as u32))
+        .and_then(|out| figcraft_render::encode_png(&out).ok()).ok_or_else(|| bad(cmd,"Region rendering failed"))?;
+    let q = q.round() as u32;
+    place_image(s,&json!({"data":base64::engine::general_purpose::STANDARD.encode(pix),
+        "name":format!("区域{q}%画质"),"regionQuality":q,"x":x,"y":y,"width":w,"height":h}))
+}
+
+pub fn filtered(src: &figcraft_render::Pixmap, q: u32, grain: u32) -> Option<figcraft_render::Pixmap> {
+    let (w, h) = (src.width(), src.height());
+    let mut dst = figcraft_render::Pixmap::new(w, h)?;
+    let mut rgb = Vec::with_capacity(w as usize * h as usize * 3);
+    for px in src.data().chunks_exact(4) {
+        let a = u32::from(px[3]).max(1);
+        for c in &px[..3] {
+            rgb.push(((u32::from(*c) * 255 + a / 2) / a).min(255) as u8);
+        }
+    }
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, q as u8).encode(&rgb, w, h, image::ExtendedColorType::Rgb8).ok()?;
+    let full = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).ok()?.into_rgb8();
+    let mut seed = 12345u32;
+    for ((p, v), src_px) in dst.data_mut().chunks_exact_mut(4).zip(full.pixels()).zip(src.data().chunks_exact(4)) {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let delta = ((seed >> 24) as i32 - 128) * grain as i32 / 128;
+        for i in 0..3 {
+            p[i] = (((v[i] as i32 + delta).clamp(0, 255) * src_px[3] as i32 + 127) / 255) as u8;
+        }
+        p[3] = src_px[3];
+    }
+    Some(dst)
 }
 
 /// Place an image as a rectangle with an image fill (Figma's image layer).

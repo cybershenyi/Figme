@@ -24,7 +24,7 @@ mainAlign (min|center|max, or the auto gaps spaceBetween|spaceAround|spaceEvenly
 columnGap / rowGap (aliases of gap / crossGap), gridColumns, gridRows, columnTracks / rowTracks ([120 | \"1fr\" | \"auto\" | {sizing, value}]), \
 gridColumn / gridRow (0-based cell anchor, null = auto), gridColumnSpan, gridRowSpan, gridAlignH / gridAlignV (a grid child's alignment in its cell: min|center|max, auto/null = the frame's), sizingH / sizingV (fixed|hug|fill), \
 absolute (ignore auto layout; follows constraints), minWidth, maxWidth, minHeight, maxHeight (null removes), constraints {horizontal, vertical}, grids, exports, characters, fontFamily, fontStyle, fontWeight (a number: 400 Regular, 600 Semi Bold — the nearest face the family has), \
-fontSize, lineHeight (auto|px|\"150%\"), letterSpacing (px|\"2%\"), textAlign (left|center|right|justified), textAlignVertical, textAutoResize \
+fontSize, textScaleX, textScaleY (whole text layer percentages 1-1000, 100 resets), lineHeight (auto|px|\"150%\"), letterSpacing (px|\"2%\"), textAlign (left|center|right|justified), textAlignVertical, textAutoResize \
 (widthAndHeight|height|none|truncate), wordBreak (normal|keepAll: Korean wraps word by word), textDecoration, textDecorationStyle (solid|dotted|wavy), textDecorationThickness / textDecorationOffset \
 (auto|px|\"10%\" of the font size; the offset runs from the baseline down to an underline's top edge), textDecorationSkipInk (underlines break around descenders), \
 textDecorationColor (colour, or auto/null: the text's), textCase (original|upper|lower|title|smallCaps), paragraphSpacing, paragraphIndent, \
@@ -613,6 +613,20 @@ fn apply_geometry(
                 t.fix_size(is_w, !is_w);
             }
             fix_axis(doc, id, is_w)?;
+        }
+        "textScaleX" | "textScaleY" => {
+            let percent = f64_of(v).filter(|x| (1.0..=1000.0).contains(x))
+                .ok_or_else(|| bad(cmd, format!("{k} must be 1–1000 percent")))?;
+            let n = doc.get_mut(id)?;
+            text_mut(cmd, n)?;
+            let [a, b, c, d, _, _] = n.transform.as_coeffs();
+            let horizontal = k == "textScaleX";
+            let prior = if horizontal { a.hypot(b) } else { c.hypot(d) };
+            if prior < 1e-9 { return Err(bad(cmd, "Degenerate text transform")); }
+            // Postmultiply in local axes, retaining the origin, rotation, reflection and shear.
+            let factor = percent / (100.0 * prior);
+            let (sx, sy) = if horizontal { (factor, 1.) } else { (1., factor) };
+            n.transform = n.transform * Affine::scale_non_uniform(sx, sy);
         }
         "rotation" => {
             let deg = f64_of(v).ok_or_else(|| bad(cmd, "`rotation` must be degrees"))?;

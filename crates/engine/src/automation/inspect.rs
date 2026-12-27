@@ -47,6 +47,8 @@ pub const NODE_KEYS: &[&str] = &[
     "fills",
     "flows",
     "fontFamily",
+    "textScaleX",
+    "textScaleY",
     "fontSize",
     "fontStyle",
     "fontWeight",
@@ -223,6 +225,9 @@ fn node_json_in(doc: &Document, id: NodeId, depth: usize, options: &InspectOptio
     }
     match &n.kind {
         NodeKind::Text(t) => {
+            let [a,b,c,d,_,_] = n.transform.as_coeffs();
+            insert_prop(o, options, "textScaleX", || json!(100. * a.hypot(b)));
+            insert_prop(o, options, "textScaleY", || json!(100. * c.hypot(d)));
             text_props(t, o, options);
             // What linked chars set unlike their text styles (their local changes), by field.
             if options.includes("textStyleChanges") {

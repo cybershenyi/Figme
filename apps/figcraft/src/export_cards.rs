@@ -20,7 +20,7 @@ fn thumbnail(ctx: &Context, path: &Path) -> Option<Preview> {
     use image::ImageEncoder as _;
     let mut pages = 0;
     let im = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "pdf" => {
+        "pdf" | "ai" => {
             use craft_pdf::raster::{Options, RenderCache, render};
             let data = std::fs::read(path).ok()?;
             let file = craft_pdf::open_slice(&data, None).ok()?;

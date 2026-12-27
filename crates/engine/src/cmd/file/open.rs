@@ -115,7 +115,7 @@ pub(super) fn open_recent(s: &mut Session, p: &Value) -> Result<Value> {
 pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     #[cfg(any(windows, target_os = "macos"))]
     if let Some(source) = string(p, "path").or_else(|| string(p, "name"))
-        && ext(&source) == "pdf"
+        && matches!(ext(&source).as_str(), "pdf" | "ai")
     {
         // A PDF opens as an unsaved design. Never let Save overwrite the source.
         let previous = s.active;
@@ -400,7 +400,7 @@ fn open_data(s: &mut Session, data: &str, p: &Value, variables: Option<&Value>) 
 /// Whether `file.import` places the file `name` as an image layer (pictures, camera raw files and
 /// videos), not as an SVG frame or a design file's pages.
 fn places_as_image(name: &str) -> bool {
-    !matches!(ext(name).as_str(), "pdf" | "doc" | "docx" | "csv" | "svg" | "figcraft" | "json" | "fig" | "jam" | "sketch" | "penpot" | "xd")
+    !matches!(ext(name).as_str(), "pdf" | "ai" | "doc" | "docx" | "csv" | "svg" | "figcraft" | "json" | "fig" | "jam" | "sketch" | "penpot" | "xd")
 }
 
 /// Space between the files `file.import {files}` places side by side.
@@ -481,17 +481,20 @@ pub(super) fn import(s: &mut Session, p: &Value) -> Result<Value> {
         kind @ ("doc" | "docx") => {
             if crate::automation::file_access::automated() || crate::automation::file_access::current().is_some(){return Err(bad("file.import","Word conversion needs desktop access"))}
             let pdf=super::word::convert(&bytes,kind).map_err(|e|bad("file.import",format!("Word 导入失败 / Word import failed · {e}")))?;
-            super::pdf_import::import(s,&pdf,&file_stem(&name),false,x.unwrap_or(center.0),y.unwrap_or(center.1))
+            super::pdf_import::import(s,&pdf,&file_stem(&name),false,false,x.unwrap_or(center.0),y.unwrap_or(center.1))
         }
         #[cfg(any(windows,target_os="macos"))]
-        "pdf" => {
+        kind @ ("pdf" | "ai") => {
+            if kind == "ai" && !bytes.starts_with(b"%PDF-") {
+                return Err(bad("file.import", "请在 Illustrator 中勾选「创建 PDF 兼容文件」后重新保存 AI 文件。 / Save AI with Create PDF Compatible File enabled."));
+            }
             let ds = s.ds()?;
             let rename = ds.path.is_none() && ds.doc.kind == FileKind::Design
                 && ds.doc.name.trim().eq_ignore_ascii_case("untitled")
                 && ds.doc.pages.len() == 1
                 && ds.doc.nodes().all(|n| matches!(&n.kind, NodeKind::Page { .. }));
             let stem = file_stem(&name);
-            let result = super::pdf_import::import(s, &bytes, &stem, true, x.unwrap_or(center.0), y.unwrap_or(center.1))?;
+            let result = super::pdf_import::import(s, &bytes, &stem, true, kind == "ai", x.unwrap_or(center.0), y.unwrap_or(center.1))?;
             if rename && !stem.trim().is_empty() {
                 s.doc_mut()?.name = stem;
             }

@@ -46,6 +46,8 @@ web-time = "1.1.0"
 tempfile = "3"
 url = "2"
 wait-timeout = "0.2"
+flate2.workspace = true
+ruzstd.workspace = true
 craft-pdf = { workspace = true, features = ["interpret"] }
 image = { workspace = true }
 
@@ -56,7 +58,6 @@ craft-font-store = { workspace = true, features = ["bundled-index"] }
 craft-font-catalog = { workspace = true }
 # Icon libraries (#1300): a pinned npm archive per library, fetched, checked and unpacked.
 ureq = { workspace = true }
-flate2 = { workspace = true }
 tar = { workspace = true }
 sha2 = { workspace = true }
 

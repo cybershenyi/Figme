@@ -2,17 +2,21 @@
 
 Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌面设计工具，优化了界面、PDF 导入导出、画板编辑等多处细节，提升了对中文 PDF 的兼容性。还加入了类似 Photoshop 的动作录制与回放功能。
 
-## 0.21.14 这次改了什么
+## 0.21.15 这次改了什么
 
-- **按 M 框选修图**　在设计画布按 M，直接在图片上拖出选区，松开即可选择「创建内容识别填充」或「AI 编辑」。无需先选中图层，按 Esc 取消。AI 编辑仍需手动确认发送，白板保留马克笔快捷键。
-- **最近文件连续滚动**　欢迎页取消前 12 条的展示限制，向下滚动即可浏览更多文件。历史记录从 20 条增加到 1,000 条，按需加载缩略图。
-- **缩略图大小可调**　在最近文件的网格视图中拖动排序按钮旁的滑杆，调整缩略图大小和每行数量。重启后保留设置。
-- **分区标题外置**　分区名称移到左上角外侧，避免遮挡内部图片。单击选择、双击改名和拖动都跟随新位置。
-- **顶栏间距**　收紧文件大小和 RAM 标签旁的空隙，保留等宽数字，减少读数刷新时的跳动。
+- **AI 文字与描边**　导入时自动合并同一行里等距、同样式的中文单字，把匹配的描边放回文字层，改字时不再留下旧轮廓。
+- **AI 画板布局**　打开含 PDF 兼容数据的 Illustrator 文件时，直接读取可识别的画板名称、位置和尺寸，保留空画板。缺少布局信息时按页码横排。
+- **AI 兼容导出**　选中画板即可导出 PDF 兼容的 .ai 文件，尽量保留可编辑文字。文件不含 Illustrator 私有编辑数据，重新打开后部分文字或图层可能拆分。
+- **批量极速导出**　多选画板按 F12，每个画板各存一张 1× PNG，同名文件自动编号。
+- **字宽与字高**　在排版面板分别调整文字的宽度和高度，压扁或拉长后仍能改字，两项都设为 100% 即可恢复。
+- **转曲变换框**　文字转为轮廓后，缩放时也能看清边界。
+- **VectorCraft 导出**　Mac 上安装 VectorCraft 或 Vector不求人后，可通过本机转换器导出 .vectorcraft 工程。
+- **MCP 接口**　可用 textScaleX 和 textScaleY 读写文字宽高百分比，也能按画板导出 AI 和 VectorCraft 文件。
+- **新版提醒**　从本版起，Figme 会检查 GitHub 正式版，每个新版本只提醒一次，由你决定是否下载。
 
 ## 快捷导出与界面
 
-- **F12 极速导出**　选中画板或其中的图层，按 F12 或点击「导出」加号旁的闪电按钮，直接生成 1 倍 PNG。优先保存到上次导出目录，目录不可用时放入系统临时目录，重名文件自动编号。
+- **F12 极速导出**　选中一个或多个画板，或选中同一画板内的图层，按 F12 或点击「导出」加号旁的闪电按钮，直接生成 1 倍 PNG。优先保存到上次导出目录，目录不可用时放入系统临时目录，重名文件自动编号。
 - **导出浮窗**　鼠标悬停时亮起薄荷绿描边。把浮窗文件误拖回 Figme 时取消拖放，仍可拖到其他应用，也可从文件管理器正常导入。
 - **连续导出 PDF**　修复保存窗口关闭后灰色遮罩可能挡住画布的问题。
 - **拖动图片**　修复移动时原位置短暂残留一份图片的问题。
@@ -97,8 +101,8 @@ Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌�
 
 ## 下载
 
-- **[Mac 0.21.14（Apple 芯片）](https://github.com/cybershenyi/Figme/releases/download/v0.21.14/Figme-macOS-arm64.zip)**　解压后打开 `Figme.app`。使用 Developer ID 签名，已通过 Apple 公证并装订票据。
-- **[Windows 0.21.14（x64）](https://github.com/cybershenyi/Figme/releases/download/v0.21.14/Figme-Windows-x64.zip)**　完整解压后运行 `Figme.exe`。Windows 版未签名。
+- **[Mac 0.21.15（Apple 芯片）](https://github.com/cybershenyi/Figme/releases/download/v0.21.15/Figme-macOS-arm64.zip)**　解压后打开 `Figme.app`。使用 Developer ID 签名，已通过 Apple 公证并装订票据。
+- **[Windows 0.21.15（x64）](https://github.com/cybershenyi/Figme/releases/download/v0.21.15/Figme-Windows-x64.zip)**　完整解压后运行 `Figme.exe`。Windows 版未签名。
 
 [查看更新日志和历史版本](https://github.com/cybershenyi/Figme/releases)
 

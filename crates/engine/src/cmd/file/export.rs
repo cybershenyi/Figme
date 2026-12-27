@@ -527,6 +527,38 @@ pub(super) fn pdf_bytes(doc: &Document, groups: &[Vec<NodeId>], print: &PrintSet
     figcraft_pdf::export_groups(doc, groups, &opts).map_err(|e| EngineError::Other(e.to_string()))
 }
 
+#[cfg(target_os = "macos")]
+fn vectorcraft_project(pdf: &[u8]) -> std::io::Result<Vec<u8>> {
+    use std::{fs, io::Error, path::Path, process::{Command, Stdio}, time::Duration};
+    use wait_timeout::ChildExt;
+    let cli = ["/Applications/VectorCraft.app", "/Applications/VectorNoHelp.app"]
+        .iter()
+        .map(|app| Path::new(app).join("Contents/MacOS/vectorcraft-cli"))
+        .find(|p| p.is_file())
+        .ok_or_else(|| Error::other("请先安装 VectorCraft / Install VectorCraft to export this format"))?;
+    let temp = tempfile::tempdir()?;
+    let input = temp.path().join("frames.pdf");
+    let output = temp.path().join("frames.vectorcraft");
+    fs::write(&input, pdf)?;
+    let mut child = Command::new(cli)
+        .args(["--safe-mode", "convert"])
+        .arg(input)
+        .arg(&output)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let Some(status) = child.wait_timeout(Duration::from_secs(120))? else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Error::other("VectorCraft 转换超时 / Conversion timed out"));
+    };
+    if !status.success() || fs::metadata(&output)?.len() == 0 {
+        return Err(Error::other("VectorCraft 导出失败 / Conversion failed"));
+    }
+    fs::read(output)
+}
+
 /// Every top-level frame of `page` (reading order) as one PDF page each, and the page count.
 pub fn frames_pdf(doc: &Document, page: NodeId, print: &PrintSettings) -> Result<(Vec<u8>, usize)> {
     let mut frames = doc.top_frames(page);
@@ -554,14 +586,35 @@ pub(super) fn export_frames_pdf(s: &mut Session, p: &Value) -> Result<Value> {
         {
             return Err(bad("file.exportFramesPdf", "Select visible frames on one page"));
         }
-        let data = figcraft_pdf::editable_frames(&doc.for_export().in_srgb(), &ids, p["compact"].as_bool().unwrap_or(false), p["omitMetadata"].as_bool().unwrap_or(false))
-            .map_err(|e| EngineError::Other(e.to_string()))?;
+        let export = doc.for_export();
+        let export = export.in_srgb();
+        // Illustrator interchange can outline unsupported glyphs. Keep ordinary
+        // editable PDF export strict so its existing text guarantee still holds.
+        let data = if string(p, "path").is_some_and(|path| matches!(ext(&path).as_str(), "ai" | "vectorcraft")) {
+            let groups: Vec<_> = ids.iter().map(|id| vec![*id]).collect();
+            pdf_bytes(&export, &groups, &print, None)?
+        } else {
+            figcraft_pdf::editable_frames(&export, &ids, p["compact"].as_bool().unwrap_or(false), p["omitMetadata"].as_bool().unwrap_or(false))
+                .map_err(|e| EngineError::Other(e.to_string()))?
+        };
         (data, ids.len())
     } else {
         frames_pdf(doc, page, &print)?
     };
     match string(p, "path") {
         Some(path) => {
+            #[cfg(not(target_os = "macos"))]
+            if ext(&path) == "vectorcraft" {
+                return Err(bad("file.exportFramesPdf", "VectorCraft export requires macOS"));
+            }
+            #[cfg(target_os = "macos")]
+            let bytes = if ext(&path) == "vectorcraft" {
+                // The converter only sees our generated PDF and a fresh temporary output.
+                crate::file_access::allow(&path, crate::file_access::Access::Write)?;
+                vectorcraft_project(&bytes).map_err(|e| bad("file.exportFramesPdf", e.to_string()))?
+            } else {
+                bytes
+            };
             write(&path, &bytes)?;
             Ok(json!({"path": path, "bytes": bytes.len(), "pages": pages}))
         }
