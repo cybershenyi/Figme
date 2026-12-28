@@ -33,6 +33,18 @@ impl Session {
         format!("{}{uid}", Self::FILE_LINK_PREFIX)
     }
 
+    /// Short-lived routing check for a copied AI prompt, never an access credential.
+    pub fn ai_target(&self) -> Result<String> {
+        Ok(Self::ai_target_for(self.ds()?.uid))
+    }
+
+    fn ai_target_for(uid: u64) -> String {
+        use std::{collections::hash_map::RandomState, hash::BuildHasher, sync::OnceLock};
+        static PROCESS: OnceLock<RandomState> = OnceLock::new();
+        let stamp = PROCESS.get_or_init(RandomState::new).hash_one(uid);
+        format!("{}?context={stamp:016x}", Self::file_link(uid))
+    }
+
     /// The uid of open file `target`: its `id` (from `doc.list` or `document.inspect`), its link
     /// ([`Session::file_link`]) or its path.
     pub fn document_uid(&self, target: &Value) -> Result<u64> {
@@ -41,6 +53,11 @@ impl Session {
             // A file's link names its id only: it is never read as a path.
             Value::String(p) if p.trim().starts_with(Self::FILE_LINK_PREFIX) => {
                 let t = &p.trim()[Self::FILE_LINK_PREFIX.len()..];
+                if t.contains("?context=") {
+                    return self.docs.iter().find(|d| Self::ai_target_for(d.uid) == p.trim())
+                        .map(|d| d.uid)
+                        .ok_or_else(|| EngineError::Other("文档链接已失效，请在 Figme 中重新复制 / Expired document link. Copy again in Figme.".into()));
+                }
                 let id = t.parse::<u64>().ok().filter(|_| t.bytes().all(|b| b.is_ascii_digit()));
                 id.and_then(|id| self.docs.iter().find(|d| d.uid == id))
             }

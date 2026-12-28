@@ -177,7 +177,7 @@ fn import_dropped(app: &mut FigApp, ctx: &egui::Context, hover_pos: Option<egui:
         let ext = std::path::Path::new(&name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
         let picture = crate::colorpicker::IMAGE_FILES.contains(&ext.as_str());
         // A CSV becomes a table, never a picker's image.
-        let to_well = if matches!(ext.as_str(), "csv" | "pdf" | "ai" | "doc" | "docx") { None } else { well.take() };
+        let to_well = if matches!(ext.as_str(), "csv" | "pdf" | "ai" | "cdr" | "vectorcraft" | "doc" | "docx") { None } else { well.take() };
         let (command, mut params) = match (to_well, node.filter(|_| picture)) {
             (Some(params), _) => ("image.replace", params),
             (None, Some(n)) => {

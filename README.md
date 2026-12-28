@@ -1,8 +1,18 @@
 # <img src="assets/app-icon/figcraft-256.png" width="48" height="48" align="absmiddle" alt="Figme 大鹅图标"> Figme
 
-Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌面设计工具，优化了界面、PDF 导入导出、画板编辑等多处细节，提升了对中文 PDF 的兼容性。还加入了类似 Photoshop 的动作录制与回放功能。
+Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌面设计工具，优化了界面、PDF 导入导出、画板编辑等多处细节，提升了对中文 PDF 的兼容性。我还加入了 AI 位图编辑、选区修复和类似 Photoshop 的动作录制与回放功能。
 
-## 0.21.15 这次改了什么
+## 0.21.16 这次改了什么
+
+- **一键连接 AI**　点语言切换左边的 MCP 按钮，复制指令发给 AI。切换选区、页面或标签后，链接仍指向原文档，关闭重开后请重新复制。
+- **退出确认**　Mac 上按 ⌘Q 会先询问是否退出，默认取消。确认后继续原有的未保存文件处理流程。
+- **VectorCraft 字宽和字高**　打开带 PDF 兼容数据的 .vectorcraft 工程时，能匹配到原始样式的可编辑文字会保留字号、字宽和字高。
+- **多页导入**　PDF 和 PDF 兼容 AI 可一次导入超过 100 页。优先保留 AI 原画板布局，超过 100 页且没有原布局时按页码分行排列。
+- **PDF 字体**　优先匹配本机同款字体，修复部分内嵌字体输入 Q、q 等字符后显示空白的问题。
+- **导出菜单**　选中画板后，点「导出」旁的「＋」即可添加导出设置、导出 AI 或 VectorCraft 工程。
+- **CDR 导入**　安装 Inkscape 1.4 或更高版本后，可打开或拖入 CorelDRAW 文件。复杂效果和文字请核对转换结果。
+
+## 画板和文字编辑
 
 - **AI 文字与描边**　导入时自动合并同一行里等距、同样式的中文单字，把匹配的描边放回文字层，改字时不再留下旧轮廓。
 - **AI 画板布局**　打开含 PDF 兼容数据的 Illustrator 文件时，直接读取可识别的画板名称、位置和尺寸，保留空画板。缺少布局信息时按页码横排。
@@ -12,7 +22,7 @@ Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌�
 - **转曲变换框**　文字转为轮廓后，缩放时也能看清边界。
 - **VectorCraft 导出**　Mac 上安装 VectorCraft 或 Vector不求人后，可通过本机转换器导出 .vectorcraft 工程。
 - **MCP 接口**　可用 textScaleX 和 textScaleY 读写文字宽高百分比，也能按画板导出 AI 和 VectorCraft 文件。
-- **新版提醒**　从本版起，Figme 会检查 GitHub 正式版，每个新版本只提醒一次，由你决定是否下载。
+- **新版提醒**　Figme 会检查 GitHub 正式版，每个新版本只提醒一次，由你决定是否下载。
 
 ## 快捷导出与界面
 
@@ -65,6 +75,12 @@ Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌�
 - **窗口和用量**　重新打开时用普通窗口。窗口够宽时，右上角显示文件上次保存的大小，Mac 还会显示 Figme 占用的内存。
 - **上游更新**　跟进了 [FigCraft](https://github.com/storytold/figcraft) 0.21.0。
 
+## 导入 CorelDRAW 文件
+
+在 macOS 或 Windows 的默认位置安装 [Inkscape](https://inkscape.org/) 1.4 或更高版本后，可以打开 .cdr 文件，也可以把它拖入当前画布。Figme 在本机转换临时副本，打开后请另存为 Figme 工程。原文件保持不变。
+
+文字和矢量的可编辑程度取决于转换结果。请核对字体、特效和页数。暂不支持导出 CDR。
+
 ## Word 怎么导入
 
 把 DOC 或 DOCX 拖进画布，按竖版 A4 重新分页，一页一个画板。已有 LibreOffice 就直接用。首次下载大约需要 301 MB（Mac）或 376 MB（Windows），下载的是排版引擎，文档留在本机。下载失败也可以[自己安装 LibreOffice](https://www.libreoffice.org/download/download-libreoffice/)，再把文件拖进来。
@@ -101,8 +117,8 @@ Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌�
 
 ## 下载
 
-- **[Mac 0.21.15（Apple 芯片）](https://github.com/cybershenyi/Figme/releases/download/v0.21.15/Figme-macOS-arm64.zip)**　解压后打开 `Figme.app`。使用 Developer ID 签名，已通过 Apple 公证并装订票据。
-- **[Windows 0.21.15（x64）](https://github.com/cybershenyi/Figme/releases/download/v0.21.15/Figme-Windows-x64.zip)**　完整解压后运行 `Figme.exe`。Windows 版未签名。
+- **[Mac 0.21.16（Apple 芯片）](https://github.com/cybershenyi/Figme/releases/download/v0.21.16/Figme-macOS-arm64.zip)**　解压后打开 `Figme.app`。使用 Developer ID 签名，已通过 Apple 公证并装订票据。
+- **[Windows 0.21.16（x64）](https://github.com/cybershenyi/Figme/releases/download/v0.21.16/Figme-Windows-x64.zip)**　完整解压后运行 `Figme.exe`。Windows 版未签名。
 
 [查看更新日志和历史版本](https://github.com/cybershenyi/Figme/releases)
 

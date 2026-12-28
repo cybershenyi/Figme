@@ -104,10 +104,15 @@ fn personal_pdf_names(){
     assert_eq!(pdf_name("2026-12-13",&[]),"2026-12-13.pdf");
 }
 
-fn merged_pdf(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId]) {
-    if sel.is_empty() || !sel.iter().all(|id| doc.node(*id).is_some_and(|n| n.visible && matches!(n.kind, NodeKind::Frame))) {
-        return;
-    }
+#[derive(Clone, Copy, PartialEq)]
+enum ExportAction { Add, Ai, VectorCraft }
+
+fn extra_titles(cn: bool) -> (&'static str, &'static str) {
+    if cn { ("导出 AI（PDF 兼容）", "导出 VectorCraft 工程") }
+    else { ("Export AI (PDF compatible)", "Export VectorCraft project") }
+}
+
+fn merged_pdf(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId], extra: Option<ExportAction>) {
     let cn = crate::i18n::current_code().starts_with("zh");
     let title = if cn { "合并导出 PDF" } else { "Merge to PDF" };
     ui.add_space(12.);
@@ -177,16 +182,9 @@ fn merged_pdf(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId]) {
     }
     widgets::note(ui, if cn { "PDF 每个画板一页，保留可编辑文字" } else { "PDF · One frame per page · Editable text" }, Tokens::get(ui.ctx()).text_secondary);
     let pdf_clicked = wide_button(ui, title);
-    let ai_title = if cn { "导出 AI（PDF 兼容）" } else { "Export AI (PDF compatible)" };
-    let ai = !app.services.downloads() && wide_button(ui, ai_title);
-    if !app.services.downloads() {
-        widgets::note(ui, if cn { "AI 采用 PDF 兼容格式，部分文字可能转曲，不含原生 AI 图层。" } else { "PDF content only. Text may be outlined. No native AI layers." }, Tokens::get(ui.ctx()).text_secondary);
-    }
-    let vc_title = if cn { "导出 VectorCraft 工程" } else { "Export VectorCraft project" };
-    let vc = cfg!(target_os = "macos") && !app.services.downloads() && wide_button(ui, vc_title);
-    if cfg!(target_os = "macos") && !app.services.downloads() {
-        widgets::note(ui, if cn { "需安装 VectorCraft，通过 PDF 转换，文字可能转曲。" } else { "Requires VectorCraft. Converted via PDF, text may be outlined." }, Tokens::get(ui.ctx()).text_secondary);
-    }
+    let ai = extra == Some(ExportAction::Ai);
+    let vc = extra == Some(ExportAction::VectorCraft);
+    let (ai_title, vc_title) = extra_titles(cn);
     if pdf_clicked || ai || vc {
         let title = if vc { vc_title } else if ai { ai_title } else { title };
         let suffix = if vc { "vectorcraft" } else if ai { "ai" } else { "pdf" };
@@ -224,12 +222,41 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &[NodeId
     }
     let tip = if mixed { tr("Replace mixed export settings") } else { tr("Add export setting") };
     let quick = if crate::i18n::current_code().starts_with("zh") { "极速导出 · PNG 1× (F12)" } else { "Quick export · PNG 1× (F12)" };
-    let action = widgets::section_header(ui, tr("Export"), &[(Icon::QuickExport, quick), (Icon::Plus, tip)], list.is_empty());
+    let frames = !sel.is_empty() && sel.iter().all(|id| doc.node(*id).is_some_and(|n| n.visible && matches!(n.kind, NodeKind::Frame)));
+    let menu = frames && !app.services.downloads();
+    let cn = crate::i18n::current_code().starts_with("zh");
+    let plus = if menu { if cn { "更多导出选项" } else { "More export options" } } else { tip };
+    let (action, header) = widgets::section_header_resp(ui, tr("Export"), &[(Icon::QuickExport, quick), (Icon::Plus, plus)], list.is_empty());
     if action == Some(0) {
         quick_png(app);
         return;
     }
-    if action == Some(1) {
+    let mut extra = None;
+    if menu {
+        let (ai, vc) = extra_titles(cn);
+        egui::Popup::menu(&header)
+            .open_memory((action == Some(1)).then_some(egui::SetOpenCommand::Toggle))
+            .align(egui::RectAlign::BOTTOM_END)
+            .width(226.)
+            .show(|ui| {
+                let mut item = |label: &str, choice, note: &str| {
+                    let response = menu_row(ui, label, "", 0., |_, _, _| {});
+                    if response.clicked() {
+                        extra = Some(choice);
+                        ui.close();
+                    }
+                    if !note.is_empty() { response.on_hover_text(note); }
+                };
+                item(tip, ExportAction::Add, "");
+                item(ai, ExportAction::Ai, if cn { "AI 采用 PDF 兼容格式，部分文字可能转曲，不含原生 AI 图层。" } else { "PDF content only. Text may be outlined. No native AI layers." });
+                if cfg!(target_os = "macos") {
+                    item(vc, ExportAction::VectorCraft, if cn { "需安装 VectorCraft，通过 PDF 转换，文字可能转曲。" } else { "Requires VectorCraft. Converted via PDF, text may be outlined." });
+                }
+            });
+    } else if action == Some(1) {
+        extra = Some(ExportAction::Add);
+    }
+    if extra == Some(ExportAction::Add) {
         if mixed {
             app.set_props(&ids, json!({"exports": [ExportSetting::default()]}));
         } else {
@@ -246,7 +273,7 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &[NodeId
             preview_idx = i;
         }
     }
-    let Some(first) = first else { merged_pdf(app,ui,doc,sel);return };
+    let Some(first) = first else { if frames { merged_pdf(app, ui, doc, sel, extra); }return };
     // The preview is of one asset: a multi-selection still exports, without one.
     if sel.len() == 1 {
         preview(app, ui, doc, first, &list, &mut preview_idx);
@@ -259,7 +286,7 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &[NodeId
     if wide_button(ui, &label) {
         export_layers(app, sel, false);
     }
-    merged_pdf(app,ui,doc,sel);
+    if frames { merged_pdf(app, ui, doc, sel, extra); }
 }
 
 /// One export setting: size (typed or picked; images only, SVG and PDF are vector), suffix,

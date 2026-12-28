@@ -275,7 +275,9 @@ impl Face {
     }
 
     pub fn has_char(&self, c: char) -> bool {
-        self.charmap.get(&(c as u32)).is_some_and(|g| *g != 0)
+        let gid = self.glyph_for(c);
+        // PDF subsets can keep cmap entries for glyphs stripped from the font.
+        gid != 0 && (!self.family.starts_with("PDF-") || !c.is_alphanumeric() || !self.outline(gid).is_empty())
     }
 
     // Only unique, printable Unicode mappings are reliable for reversing a PDF glyph.
@@ -297,6 +299,12 @@ impl Face {
 
     pub fn hb(&self) -> Option<harfrust::FontRef<'_>> {
         harfrust::FontRef::from_index(self.bytes.data(), self.index).ok()
+    }
+
+    /// Original name even for document subsets registered under a private alias.
+    pub fn source_postscript(&self) -> Option<String> {
+        let f = skrifa::FontRef::from_index(self.bytes.data(), self.index).ok()?;
+        name_string(&f, StringId::POSTSCRIPT_NAME)
     }
 
     /// Glyph outline in font units, y down, at the default instance.

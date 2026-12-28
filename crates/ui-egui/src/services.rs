@@ -73,6 +73,9 @@ pub trait Services {
         Box::pin(std::future::ready(None))
     }
     fn clipboard_set_text(&mut self, _s: &str) {}
+    fn confirm_app_quit(&self) -> bool { false }
+    /// A synchronous clipboard write with a verifiable result.
+    fn try_copy_prompt(&mut self, _text: &str) -> bool { false }
     /// A layer copy. A desktop may offer a named SVG file alongside the same inline markup.
     fn clipboard_set_svg(&mut self, svg: &str, _name: &str) {
         self.clipboard_set_text(svg);

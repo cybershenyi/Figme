@@ -880,6 +880,13 @@ impl Services for Desktop {
         let pick = picked(self.dialog_in_last_folder(title).pick_folder());
         remembering(self.last_folder.clone(), pick, true)
     }
+    fn confirm_app_quit(&self) -> bool { cfg!(target_os = "macos") }
+    fn try_copy_prompt(&mut self, text: &str) -> bool {
+        if self.clipboard.is_none() {
+            self.clipboard = arboard::Clipboard::new().ok();
+        }
+        self.clipboard.as_mut().is_some_and(|c| c.set_text(text.to_owned()).is_ok())
+    }
     fn clipboard_set_text(&mut self, s: &str) {
         if let Some(ctx) = &self.egui_ctx {
             ctx.copy_text(s.to_string());

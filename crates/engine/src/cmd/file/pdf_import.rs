@@ -97,6 +97,7 @@ struct Page {
     paragraphs: HashMap<String, (String, f64, f64, bool)>,
     fonts: HashMap<u128, String>,
     repairs: HashMap<u128, crate::pdf_faces::Repair>,
+    font_names: HashMap<u128, String>,
     embedded: HashMap<u128, Option<crate::pdf_faces::Subset>>,
     fill_lines: HashMap<(u64, u64, String), usize>,
     substitutes: HashMap<u128, String>,
@@ -345,6 +346,9 @@ impl<'a> Device<'a> for Page {
                     return None;
                 }
                 let bytes = f.data.as_ref().as_ref();
+                if let Some(name) = f.postscript_name.as_deref() {
+                    self.font_names.insert(key, name.to_string());
+                }
                 let face = crate::pdf_faces::subset(bytes);
                 if face.is_none()
                     && self.repairs.len() < 128
@@ -747,16 +751,25 @@ fn join_ai_letters(doc: &mut figcraft_doc::Document, parent: figcraft_doc::NodeI
 }
 
 
-pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, ai: bool, mut x: f64, y: f64) -> Result<Value> {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Source { Word, Cdr, Pdf, Ai, VectorCraft }
+
+mod vectorcraft;
+
+pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, kind: Source, mut x: f64, y: f64) -> Result<Value> {
     let err = |e: String| EngineError::Other(format!("PDF 导入失败 · {e}"));
     if bytes.len() > 128 * 1024 * 1024 {
         return Err(err("文件超过 128 MB".into()));
     }
+    let project = (kind == Source::VectorCraft).then(|| vectorcraft::read(bytes)).transpose()
+        .map_err(|msg| EngineError::Other(msg.into()))?;
+    let bytes = project.as_ref().map_or(bytes, |(pdf, _)| pdf.as_slice());
     let input = craft_pdf::open_slice(bytes, None).map_err(|e| err(e.to_string()))?;
-    if !(1..=100).contains(&input.pages().len()) {
-        return Err(err("每次可导入 1 到 100 页".into()));
+    if input.pages().is_empty() {
+        return Err(err("文档没有可导入的页面".into()));
     }
-    let source = if preserve { figcraft_pdf::source_info::read(&input) } else { None };
+    let ai = kind == Source::Ai;
+    let source = if matches!(kind, Source::Pdf | Source::Ai) { figcraft_pdf::source_info::read(&input) } else { None };
     let cache = pdf::InterpreterCache::new();
     let parent = s.page()?;
     let mut doc = s.doc()?.clone();
@@ -766,14 +779,32 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
     figcraft_text::scan_system_fonts();
     let origin = (x,y);
     let layout = if ai && !s.prefs.pdf_fit_a4 {
-        ai::layout(&input).filter(|boards| boards.iter().zip(input.pages().iter()).all(|(board,page)| {
-            let (w,h) = page.render_dimensions();
-            (board.rect.width()-f64::from(w)).abs()<1. && (board.rect.height()-f64::from(h)).abs()<1.
-        }))
+        ai::layout(&input).and_then(|mut boards| {
+            // Large canvases may store Illustrator coordinates at 1:10.
+            // Accept a single scale only when every PDF page confirms it.
+            let factor = [1.0, 10.0].into_iter().find(|&scale| {
+                boards.iter().zip(input.pages().iter()).all(|(board, page)| {
+                    let (w, h) = page.render_dimensions();
+                    (board.rect.width() * scale - f64::from(w)).abs() < 1.
+                        && (board.rect.height() * scale - f64::from(h)).abs() < 1.
+                })
+            })?;
+            if factor != 1.0 {
+                for board in &mut boards {
+                    board.rect = Affine::scale(factor).transform_rect_bbox(board.rect);
+                }
+            }
+            Some(boards)
+        })
     } else { None };
     if ai && layout.is_none() && input.pages().len()>1 {
-        warnings.push("未应用原始画板布局，已按页码横向排列".to_string());
+        warnings.push("未应用原始画板布局，已按页码排列".to_string());
     }
+    // Keep short documents in one strip. Only wrap pages without source coordinates.
+    let count = input.pages().len();
+    let columns = if count > 100 { (count as f64).sqrt().ceil() as usize } else { count };
+    let mut row_y = origin.1;
+    let mut row_height = 0.0_f64;
     let mut total = 0;
     for (i, page) in input.pages().iter().enumerate() {
         let tx = page.initial_transform(true).to_kurbo();
@@ -786,7 +817,14 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
         let y = if let Some(v) = &layout {
             x = origin.0 + v[i].rect.x0 - v[0].rect.x0;
             origin.1 + v[i].rect.y0 - v[0].rect.y0
-        } else { origin.1 };
+        } else {
+            if i > 0 && i % columns == 0 {
+                x = origin.0;
+                row_y += row_height + 64.;
+                row_height = 0.;
+            }
+            row_y
+        };
         let (w, h) = if let Some(b) = board {
             (b.rect.width(), b.rect.height())
         } else if (w - 595.).abs() < 1. && (h - 842.).abs() < 1. {
@@ -821,11 +859,24 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
             }
         }
         if repaired {
-            dev = Page { ai, embedded: std::mem::take(&mut dev.embedded), ..Page::default() };
+            dev = Page { ai, font_names: std::mem::take(&mut dev.font_names), embedded: std::mem::take(&mut dev.embedded), ..Page::default() };
             craft_pdf::interpret_page(page, &mut make_ctx(), &mut dev).map_err(|e| err(e.to_string()))?;
         }
         dev.flush();
-        for subset in dev.embedded.values().flatten() {
+        // Keep the subset for decoding and positioning. Only switch editable
+        // text to an installed cut when both its identity and advances agree.
+        let mut locals = HashMap::new();
+        for (key, subset) in &dev.embedded {
+            let Some(subset) = subset else { continue };
+            if kind == Source::Pdf
+                && let Some(ps) = subset.face.source_postscript().or_else(|| dev.font_names.remove(key))
+                && let Some(name) = ps.rsplit('+').next()
+                && let Some((family, style)) = figcraft_text::fontdb::postscript_face(name)
+                && let Some(local) = figcraft_text::fontdb::find_face(&family, &style)
+                && local.postscript.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(name))
+            {
+                locals.insert(subset.face.family.clone(), (&subset.face, local));
+            }
             crate::pdf_faces::save(&mut doc, &subset.face);
         }
         total += dev.body.len();
@@ -855,6 +906,7 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
         let mut todo = vec![id];
         while let Some(key) = todo.pop() {
             let Some(n) = doc.node_mut(key) else { continue };
+            if let Some((_, scales)) = &project { scales.restore(n); }
             todo.extend(n.children.iter().copied());
             if let NodeKind::Text(td) = &mut n.kind
                 && let Some((text, width, spacing)) = dev.tracked.remove(&n.name)
@@ -881,13 +933,28 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
                 n.width = width.max(n.width) + 0.5;
                 n.height = figcraft_text::layout(td, Some(n.width), None).height;
             }
+            if let NodeKind::Text(td) = &mut n.kind {
+                let td: &mut figcraft_doc::TextData = td;
+                for style in std::iter::once(&mut td.style).chain(td.runs.iter_mut().map(|r| &mut r.style)) {
+                    if let Some((subset, local)) = locals.get(&style.font_family)
+                        && td.characters.chars().filter(|c| !c.is_control()).all(|c| {
+                            let gid = subset.glyph_for(c);
+                            local.has_char(c) && (gid == 0 ||
+                                (subset.advance(gid) / subset.upem - local.advance(local.glyph_for(c)) / local.upem).abs() < 0.01)
+                        })
+                    {
+                        style.font_family = local.family.clone();
+                        style.font_style = local.style.clone();
+                    }
+                }
+            }
         }
         let (mw, mh) = (media.width(), media.height());
         if !(0.1..=100000.).contains(&mw) || !(0.1..=100000.).contains(&mh) {
             return Err(err("纸张范围无效".into()));
         }
 
-        let fit = s.prefs.pdf_fit_a4;
+        let fit = !matches!(kind, Source::Cdr | Source::VectorCraft) && s.prefs.pdf_fit_a4;
         let (pw, ph) = if fit {
             (595., 842.)
         } else if cropped {
@@ -941,6 +1008,7 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, preserve: bool, 
             warnings.push(note);
         }
         ids.push(sheet);
+        row_height = row_height.max(ph);
         x += pw + 64.;
     }
     *s.doc_mut()? = doc;

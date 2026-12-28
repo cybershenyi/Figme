@@ -46,6 +46,7 @@ web-time = "1.1.0"
 tempfile = "3"
 url = "2"
 wait-timeout = "0.2"
+zip.workspace = true
 flate2.workspace = true
 ruzstd.workspace = true
 craft-pdf = { workspace = true, features = ["interpret"] }

@@ -57,6 +57,32 @@ fn read(src: impl Read, count: usize) -> Option<Vec<Artboard>> {
     }
 }
 
+// Illustrator emits non-ASCII bytes as PostScript octal escapes.
+fn board_name(raw: &str) -> String {
+    let mut bytes = raw.as_bytes();
+    let mut out = Vec::new();
+    while let Some((&c, rest)) = bytes.split_first() {
+        bytes = rest;
+        if c == b'\\' {
+            match bytes {
+                [a @ b'0'..=b'3', b @ b'0'..=b'7', d @ b'0'..=b'7', tail @ ..] => {
+                    out.push((a - b'0') * 64 + (b - b'0') * 8 + (d - b'0'));
+                    bytes = tail;
+                    continue;
+                }
+                [v @ (b'(' | b')' | b'\\'), tail @ ..] => {
+                    out.push(*v);
+                    bytes = tail;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(c);
+    }
+    std::str::from_utf8(&out).unwrap_or(raw).chars().take(512).collect()
+}
+
 fn board(record: &str) -> Option<Artboard> {
     let point = |key: &str| {
         let before = record.split_once(key)?.0.trim_end().trim_end_matches("%_").trim_end();
@@ -76,7 +102,7 @@ fn board(record: &str) -> Option<Artboard> {
         .and_then(|(head, _)| {
             let line = head.rsplit_once("%_(")?.1;
             let raw = line.rsplit_once(") /")?.0;
-            Some(raw.replace(r"\(", "(").replace(r"\)", ")").replace(r"\\", "\\").chars().take(512).collect())
+            Some(board_name(raw))
         })
         .unwrap_or_default();
     Some(Artboard { name, rect })

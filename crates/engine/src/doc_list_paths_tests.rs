@@ -101,3 +101,18 @@ fn a_files_link_names_that_file_even_beside_a_file_named_after_its_id() {
         assert!(s.document_uid(&json!(bad)).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn copied_target_tracks_the_open_instance_across_tab_changes() {
+    let mut s = two_files();
+    let uid = s.ds().unwrap().uid;
+    let link = json!(s.ai_target().unwrap());
+    ex(&mut s, "file.new", json!({"name":"Front"}));
+    let other = s.ds().unwrap().uid;
+    let switch = s.bring_forward(&link).unwrap();
+    assert_eq!(s.ds().unwrap().uid, uid);
+    s.put_back(switch);
+    assert_eq!(s.ds().unwrap().uid, other);
+    s.docs.retain(|d| d.uid != uid);
+    assert!(s.document_uid(&link).is_err());
+}

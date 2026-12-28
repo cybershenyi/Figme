@@ -5,7 +5,7 @@ use super::{OsStr, Path, theme};
 
 /// The file types File ▸ Open and a drop on the home screen open.
 pub(crate) const OPEN_EXTENSIONS: &[&str] =
-    &[#[cfg(any(windows, target_os = "macos"))] "pdf", #[cfg(any(windows, target_os = "macos"))] "ai", "figcraft", "fig", "jam", "penpot", "sketch", "xd", "json", "svg", "png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "heic", "heif", "avif"];
+    &[#[cfg(any(windows, target_os = "macos"))] "pdf", #[cfg(any(windows, target_os = "macos"))] "ai", #[cfg(any(windows, target_os = "macos"))] "cdr", #[cfg(any(windows, target_os = "macos"))] "vectorcraft", "figcraft", "fig", "jam", "penpot", "sketch", "xd", "json", "svg", "png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "heic", "heif", "avif"];
 
 /// [`OPEN_EXTENSIONS`] and the camera raw files, which open as an image too: what File ▸ Open offers.
 pub(crate) fn open_extensions() -> Vec<&'static str> {

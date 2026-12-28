@@ -543,6 +543,14 @@ pub(crate) fn close_decision(app: &mut FigApp, ctx: &Context) -> CloseDecision {
     if app.ui.quit {
         return CloseDecision::Close;
     }
+    if app.services.confirm_app_quit() {
+        if !app.ui.confirm_close && app.ui.close_after_save_as.is_none() && app.ui.home_view.projects.quit_unsaved.is_none() {
+            app.ui.confirm_quit = true;
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.request_repaint();
+        }
+        return CloseDecision::Hold;
+    }
     let hold = !app.unsaved().is_empty() || !app.windows.list.is_empty();
     request_close(app, ctx);
     // The project library couldn't be kept: asked first ([`FigApp::projects_kept_for_quit`]).
@@ -599,6 +607,28 @@ pub(crate) enum CloseAnswer {
 /// The unsaved-changes question when a window closes: Don't Save / Cancel / Save, as the other
 /// Craft apps ask it.
 pub(crate) fn confirm_close(app: &mut FigApp, ctx: &Context) {
+    if app.ui.confirm_quit {
+        let cn = crate::i18n::current_code().starts_with("zh");
+        let response = egui::Modal::new(egui::Id::unique("figme_confirm_quit")).show(ctx, |ui| {
+            ui.set_min_width(260.);
+            ui.add_space(8.);
+            ui.heading(if cn { "确定要退出 Figme 吗？" } else { "Quit Figme?" });
+            ui.add_space(16.);
+            ui.horizontal(|ui| {
+                let cancel = ui.button(if cn { "取消" } else { "Cancel" });
+                let quit = ui.button(if cn { "退出" } else { "Quit" });
+                if !quit.has_focus() && !cancel.has_focus() { cancel.request_focus(); }
+                if cancel.clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    app.ui.confirm_quit = false;
+                } else if quit.clicked() {
+                    app.ui.confirm_quit = false;
+                    request_close(app, ctx);
+                }
+            });
+        });
+        if response.should_close() { app.ui.confirm_quit = false; }
+        return;
+    }
     if std::mem::take(&mut app.ui.save_on_close) {
         save_then_close(app, ctx);
         return;

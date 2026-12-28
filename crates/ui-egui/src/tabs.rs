@@ -113,6 +113,79 @@ fn drop_position(places: &[(usize, usize, Rect)], from: usize, pointer_x: f32) -
     }
 }
 
+fn ai_button_width(rect: Rect) -> f32 {
+    if cfg!(target_arch = "wasm32") { 0. } else if rect.width() < 980. { 58. } else { 80. }
+}
+
+fn ai_prompt(app: &FigApp, cn: bool) -> Option<String> {
+    let ds = app.session.ds().ok()?;
+    let page = ds.doc.node(ds.page)?;
+    let data = json!({
+        "document": app.session.ai_target().ok()?,
+        "name": ds.doc.name.rsplit(['/', '\\']).next()?,
+        "page": page.name,
+        "pageId": ds.page,
+        "selection": ds.selection,
+    });
+    let instruction = if cn {
+        "请用本机 figcraft_live MCP 连接 Figme，操作下方 document 完整链接指定的文档。页面和选区仅供参考，可以切换。链接失效时请让我重新复制。"
+    } else {
+        "Use local figcraft_live MCP with the full document link below. Page and selection are starting hints only. Ask for a fresh link if it expires."
+    };
+    let task = if cn { "我的任务：" } else { "Task: " };
+    Some(format!("{instruction}\n{data}\n\n{task}"))
+}
+
+fn copy_for_ai(app: &mut FigApp, ui: &mut Ui, r: Rect, t: &Tokens, cn: bool) {
+    let enabled = !app.ui.home && app.ui.present.is_none() && app.session.ds().is_ok();
+    let label = if cn { "复制给 AI" } else { "Copy for AI" };
+    let tip = match (enabled, cn) {
+        (false, true) => "请先打开文档",
+        (false, false) => "Open a document first",
+        (true, true) => "复制当前文档的 MCP 指令",
+        (true, false) => "Copy MCP instructions for this document",
+    };
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let resp = ui.interact(r, ui.scope_id().with("copy-for-ai"), sense).tip(tip);
+    crate::a11y::named_button(&resp, label);
+    let p = ui.painter();
+    if enabled && (resp.hovered() || resp.has_focus()) {
+        p.rect_filled(r, CornerRadius::same(5), t.hover);
+    }
+    let color = if enabled { t.icon } else { t.icon_secondary.gamma_multiply(0.55) };
+    let width = if r.width() < 70. { 50. } else { 66. };
+    let icon = Rect::from_center_size(r.center(), vec2(width, width * 0.3));
+    let ctx = ui.ctx();
+    let cached = ui.data(|data| data.get_temp::<egui::TextureHandle>(egui::Id::unique("figme-mcp-svg")));
+    let handle = cached.unwrap_or_else(|| {
+        let texture = {
+            let tree = resvg::usvg::Tree::from_data(include_bytes!("MCP.svg"), &Default::default()).expect("bundled MCP icon");
+            let mut pixels = resvg::tiny_skia::Pixmap::new(240, 72).unwrap();
+            resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(3., 3.), &mut pixels.as_mut());
+            let mask = pixels.pixels().iter().map(|px| egui::Color32::from_white_alpha(px.alpha())).collect();
+            egui::ColorImage::new([240, 72], mask)
+        };
+        let handle = ctx.load_texture("figme-mcp", texture, Default::default());
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("figme-mcp-svg"), handle.clone()));
+        handle
+    });
+    p.image(handle.id(), icon, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), color);
+    if !enabled || !resp.clicked() || app.control_synthetic { return; }
+    let consent = figcraft_engine::agents_consent(app.session.prefs.connect_agents);
+    if !app.agents.as_ref().map_or(consent, |agents| agents.allowed(consent)) {
+        app.ui.agent_settings = true;
+        app.toast(if cn { "请先在设置中启用 MCP" } else { "Enable MCP in settings first" });
+        return;
+    }
+    let copied = ai_prompt(app, cn).is_some_and(|s| app.services.try_copy_prompt(&s));
+    app.toast(match (copied, cn) {
+        (true, true) => "已复制连接指令，可直接粘贴到 Codex、Claude Code 等 AI 工具的对话框中。",
+        (true, false) => "Copied. Paste into Codex, Claude Code or another MCP chat.",
+        (false, true) => "复制失败，请重试。",
+        (false, false) => "Copy failed. Please try again.",
+    });
+}
+
 /// Draw the top tab bar: Home, document and presenter tabs, new-tab and window controls,
 /// open/close/reorder animation and tab closing, pausing the presenter when going Home.
 pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
@@ -155,7 +228,8 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
             })
             .collect();
         // Leave the new-tab button, bell, theme toggle, window controls and a draggable gap free.
-        let room = (rect.max.x - end_w - 70.0 - x - 34.0 - BELL_ROOM - QUICK_ROOM - crate::usage::width(rect)).max(0.0);
+        let ai_width = ai_button_width(rect);
+        let room = (rect.max.x - ai_width - end_w - 70.0 - x - 34.0 - BELL_ROOM - QUICK_ROOM - crate::usage::width(rect)).max(0.0);
         let present_pref: Vec<f32> = app.ui.presents.iter().map(present_tab_width).collect();
         let present_on = app.ui.present.as_ref().and(app.ui.present_active);
         let active_present = present_on.and_then(|id| app.ui.presents.iter().position(|p| p.id == id));
@@ -419,9 +493,15 @@ fn strip_end(app: &mut FigApp, ui: &mut Ui, t: &Tokens, rect: Rect, x: f32, end_
             }
         }
     });
+    let ai_width = ai_button_width(rect);
+    let stats_end = right - 166. - ai_width;
+    if ai_width > 0. {
+        let r = flip(Rect::from_min_size(pos2(stats_end, y - 15.), vec2(ai_width, 30.)));
+        copy_for_ai(app, ui, r, t, cn);
+    }
     let stats_w = crate::usage::width(rect);
-    let stats = flip(Rect::from_min_size(pos2(right - 166. - stats_w, y - 15.), vec2((stats_w - 10.).max(0.), 30.)));
-    if stats_w > 0. && right - 166. - stats_w > x + 40. {
+    let stats = flip(Rect::from_min_size(pos2(stats_end - stats_w, y - 15.), vec2((stats_w - 10.).max(0.), 30.)));
+    if stats_w > 0. && stats_end - stats_w > x + 40. {
         crate::usage::draw(app, ui, stats, t);
     }
     if app.ui.title_bar != TitleBar::Native {

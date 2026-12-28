@@ -141,7 +141,7 @@ impl FigApp {
     /// What follows a user's command that worked: the import report, missing fonts, a retry offer.
     fn user_ran(&mut self, id: &str, params: Value, result: &Value) {
         if result.get("pdfLocations").is_some()
-            && params["path"].as_str().or_else(|| params["name"].as_str()).is_some_and(|p| p.to_ascii_lowercase().ends_with(".pdf") || p.to_ascii_lowercase().ends_with(".ai"))
+            && params["path"].as_str().or_else(|| params["name"].as_str()).is_some_and(|p| p.rsplit_once('.').is_some_and(|(_, ext)| matches!(ext.to_ascii_lowercase().as_str(), "pdf" | "ai" | "cdr" | "vectorcraft")))
             && let Ok(ds) = self.session.ds_mut()
         {
             ds.fit_selection_when_sized = ds.zoom_to_selection();

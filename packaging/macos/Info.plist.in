@@ -126,6 +126,18 @@
       <key>LSItemContentTypes</key><array><string>com.adobe.illustrator.ai-image</string></array>
       <key>CFBundleTypeExtensions</key><array><string>ai</string></array>
     </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>CorelDRAW</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>CFBundleTypeExtensions</key><array><string>cdr</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>VectorCraft</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>CFBundleTypeExtensions</key><array><string>vectorcraft</string></array>
+    </dict>
     <!-- Offered under "Open With", never forced as the default. -->
     <dict>
       <key>CFBundleTypeName</key>
