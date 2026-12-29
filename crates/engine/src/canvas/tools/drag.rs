@@ -126,12 +126,19 @@ impl Session {
         // selects just it. A press that reaches nothing above the selection uses the selection as
         // its drag target instead; that fallback is not a clicked layer.
         let clicked = target;
+        // A selected bitmap can be dragged by its clear margins over its own
+        // artboard. Keep the original click target and all handle/deep picks.
+        let image_on_board = !ev.cmd && sel.len() == 1 && leaf.is_some_and(|board| {
+            blank(board) && doc.is_ancestor(board, sel[0]) && doc.node(sel[0]).is_some_and(|node| {
+                node.fills.iter().any(|p| p.visible && p.opacity > 0. && matches!(p.kind, PaintKind::Image(_)))
+            })
+        });
         let marks_out_a_selected_board = background_under_cmd.is_some_and(|b| sel.contains(&b));
         let target = match sel.iter().copied().find(|s| !locked_in(&doc, *s)) {
             Some(first)
                 if label.is_none()
                     && !ev.shift
-                    && !(ev.cmd && target.is_none()) && !leaf.is_some_and(blank) && !marks_out_a_selected_board
+                    && !(ev.cmd && target.is_none()) && (image_on_board || !leaf.is_some_and(blank)) && !marks_out_a_selected_board
                     && behind_sel(target)
                     && selection_box(&doc, &sel).is_some_and(|q| in_quad(&q, ev.p())) =>
             {

@@ -114,7 +114,7 @@ fn drop_position(places: &[(usize, usize, Rect)], from: usize, pointer_x: f32) -
 }
 
 fn ai_button_width(rect: Rect) -> f32 {
-    if cfg!(target_arch = "wasm32") { 0. } else if rect.width() < 980. { 58. } else { 80. }
+    if cfg!(target_arch = "wasm32") { 0. } else if rect.width() < 980. { 58. } else { 62. }
 }
 
 fn ai_prompt(app: &FigApp, cn: bool) -> Option<String> {
@@ -153,7 +153,7 @@ fn copy_for_ai(app: &mut FigApp, ui: &mut Ui, r: Rect, t: &Tokens, cn: bool) {
         p.rect_filled(r, CornerRadius::same(5), t.hover);
     }
     let color = if enabled { t.icon } else { t.icon_secondary.gamma_multiply(0.55) };
-    let width = if r.width() < 70. { 50. } else { 66. };
+    let width = 50.;
     let icon = Rect::from_center_size(r.center(), vec2(width, width * 0.3));
     let ctx = ui.ctx();
     let cached = ui.data(|data| data.get_temp::<egui::TextureHandle>(egui::Id::unique("figme-mcp-svg")));

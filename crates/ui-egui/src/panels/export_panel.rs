@@ -105,7 +105,26 @@ fn personal_pdf_names(){
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum ExportAction { Add, Ai, VectorCraft }
+enum ExportAction { Ai, VectorCraft }
+
+impl ExportAction {
+    fn label(self, cn: bool) -> &'static str {
+        match self {
+            Self::Ai if cn => "AI（PDF 兼容）",
+            Self::Ai => "AI (PDF compatible)",
+            Self::VectorCraft => "VectorCraft (.vectorcraft)",
+        }
+    }
+
+    fn note(self, cn: bool) -> &'static str {
+        match (self, cn) {
+            (Self::Ai, true) => "AI 采用 PDF 兼容格式，部分文字可能转曲，不含原生 AI 图层。",
+            (Self::Ai, false) => "PDF content only. Text may be outlined. No native AI layers.",
+            (_, true) => "需安装 VectorCraft，通过 PDF 转换，文字可能转曲。",
+            (_, false) => "Requires VectorCraft. Converted via PDF, text may be outlined.",
+        }
+    }
+}
 
 fn extra_titles(cn: bool) -> (&'static str, &'static str) {
     if cn { ("导出 AI（PDF 兼容）", "导出 VectorCraft 工程") }
@@ -225,38 +244,19 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &[NodeId
     let frames = !sel.is_empty() && sel.iter().all(|id| doc.node(*id).is_some_and(|n| n.visible && matches!(n.kind, NodeKind::Frame)));
     let menu = frames && !app.services.downloads();
     let cn = crate::i18n::current_code().starts_with("zh");
-    let plus = if menu { if cn { "更多导出选项" } else { "More export options" } } else { tip };
-    let (action, header) = widgets::section_header_resp(ui, tr("Export"), &[(Icon::QuickExport, quick), (Icon::Plus, plus)], list.is_empty());
+    let (action, _) = widgets::section_header_resp(ui, tr("Export"), &[(Icon::QuickExport, quick), (Icon::Plus, tip)], list.is_empty());
     if action == Some(0) {
         quick_png(app);
         return;
     }
-    let mut extra = None;
-    if menu {
-        let (ai, vc) = extra_titles(cn);
-        egui::Popup::menu(&header)
-            .open_memory((action == Some(1)).then_some(egui::SetOpenCommand::Toggle))
-            .align(egui::RectAlign::BOTTOM_END)
-            .width(226.)
-            .show(|ui| {
-                let mut item = |label: &str, choice, note: &str| {
-                    let response = menu_row(ui, label, "", 0., |_, _, _| {});
-                    if response.clicked() {
-                        extra = Some(choice);
-                        ui.close();
-                    }
-                    if !note.is_empty() { response.on_hover_text(note); }
-                };
-                item(tip, ExportAction::Add, "");
-                item(ai, ExportAction::Ai, if cn { "AI 采用 PDF 兼容格式，部分文字可能转曲，不含原生 AI 图层。" } else { "PDF content only. Text may be outlined. No native AI layers." });
-                if cfg!(target_os = "macos") {
-                    item(vc, ExportAction::VectorCraft, if cn { "需安装 VectorCraft，通过 PDF 转换，文字可能转曲。" } else { "Requires VectorCraft. Converted via PDF, text may be outlined." });
-                }
-            });
-    } else if action == Some(1) {
-        extra = Some(ExportAction::Add);
-    }
-    if extra == Some(ExportAction::Add) {
+    // Multi-artboard conversions apply to this selection as a whole. Keep them
+    // out of portable, per-layer presets used by other editors.
+    let key = ui.scope_id().with(("frame_formats", app.session.ds().ok().map(|d| d.uid), &ids));
+    let mut formats: Vec<Option<ExportAction>> = if menu {
+        ui.data(|d| d.get_temp(key)).unwrap_or_default()
+    } else { Vec::new() };
+    formats.resize(list.len(), None);
+    if action == Some(1) {
         if mixed {
             app.set_props(&ids, json!({"exports": [ExportSetting::default()]}));
         } else {
@@ -268,14 +268,32 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &[NodeId
     }
     let preview_idx_id = Id::unique("export_preview_index");
     let mut preview_idx: usize = ui.data(|d| d.get_temp(preview_idx_id)).unwrap_or(0);
+    let mut extra = None;
+    let mut removed = None;
+    let mut regular = Vec::new();
     for (i, e) in list.iter().enumerate() {
-        if setting_row(app, ui, &ids, i, e, text, doc.color_profile) {
+        if setting_row(app, ui, &ids, i, e, text, doc.color_profile, menu, &mut formats[i], &mut removed) {
             preview_idx = i;
         }
+        if let Some(choice) = formats[i] {
+            widgets::note(ui, choice.note(cn), t.text_secondary);
+            let (ai, vc) = extra_titles(cn);
+            if wide_button(ui, if choice == ExportAction::Ai { ai } else { vc }) {
+                extra = Some(choice);
+            }
+        } else {
+            regular.push(i);
+        }
+    }
+    if let Some(i) = removed { formats.remove(i); }
+    if menu { ui.data_mut(|d| d.insert_temp(key, formats)); }
+    if !list.is_empty() && regular.is_empty() {
+        merged_pdf(app, ui, doc, sel, extra);
+        return;
     }
     let Some(first) = first else { if frames { merged_pdf(app, ui, doc, sel, extra); }return };
     // The preview is of one asset: a multi-selection still exports, without one.
-    if sel.len() == 1 {
+    if sel.len() == 1 && regular.len() == list.len() {
         preview(app, ui, doc, first, &list, &mut preview_idx);
     }
     ui.data_mut(|d| d.insert_temp(preview_idx_id, preview_idx));
@@ -284,7 +302,16 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &[NodeId
         (k, _) => trn("Export {n} layers", k, &[]),
     };
     if wide_button(ui, &label) {
-        export_layers(app, sel, false);
+        if regular.len() == list.len() {
+            export_layers(app, sel, false);
+        } else if regular.len() == 1 && sel.len() == 1 {
+            let e = &list[regular[0]];
+            if let Some(job) = figcraft_engine::cmd::file::jobs_for([(first, vec![e.clone()])], doc).first() {
+                save_one(app, sel, e, job.file.rsplit('/').next().unwrap_or(&job.file));
+            }
+        } else {
+            export_files(app, json!({"ids": sel, "settingIndices": regular}));
+        }
     }
     if frames { merged_pdf(app, ui, doc, sel, extra); }
 }
@@ -293,32 +320,41 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &[NodeId
 /// format, advanced options and remove; a PDF's print settings or a JPG's quality under it. `text`: every layer in
 /// `ids` is a text layer; `file`: the document's color profile. Returns whether the user
 /// interacted with this row (to focus its preview).
-fn setting_row(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId], i: usize, e: &ExportSetting, text: bool, file: ColorProfile) -> bool {
+#[allow(clippy::too_many_arguments)]
+fn setting_row(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId], i: usize, e: &ExportSetting, text: bool, file: ColorProfile,
+    menu: bool, choice: &mut Option<ExportAction>, removed: &mut Option<usize>) -> bool {
+    let cn = crate::i18n::current_code().starts_with("zh");
     let mut active = false;
     row(ui, 32.0, |ui| {
         // Tighter spacing so the advanced options and remove buttons fit beside the fields.
         ui.spacing_mut().item_spacing.x = 4.0;
         let (format_w, button, gap) = (54.0, 22.0, ui.spacing().item_spacing.x);
-        let size_w = e.format.is_raster().then_some(52.0);
-        let suffix_w = (ui.available_width() - size_w.map_or(0.0, |w| w + gap) - format_w - button * 2.0 - gap * 3.0).max(32.0);
-        if let Some(size_w) = size_w {
-            let presets: Vec<String> =
-                ExportSize::SCALES.iter().map(|value| ExportSize::Scale { value: *value }.label()).chain(["512w".into(), "512h".into()]).collect();
-            if let Some(s) = widgets::combo_field(ui, Id::unique(("export_size", i)), &e.size.label(), size_w, &presets)
-                && ExportSize::parse(&s) != Some(e.size)
+        if choice.is_none() {
+            let size_w = e.format.is_raster().then_some(52.0);
+            let suffix_w = (ui.available_width() - size_w.map_or(0.0, |w| w + gap) - format_w - button * 2.0 - gap * 3.0).max(32.0);
+            if let Some(size_w) = size_w {
+                let presets: Vec<String> =
+                    ExportSize::SCALES.iter().map(|value| ExportSize::Scale { value: *value }.label()).chain(["512w".into(), "512h".into()]).collect();
+                if let Some(s) = widgets::combo_field(ui, Id::unique(("export_size", i)), &e.size.label(), size_w, &presets)
+                    && ExportSize::parse(&s) != Some(e.size)
+                {
+                    app.run("export.update", json!({"ids": ids, "index": i, "size": s}));
+                    active = true;
+                }
+            }
+            if let Some(sfx) = widgets::text_field(ui, Id::unique(("export_suffix", i)), &e.suffix, suffix_w, tr("Suffix"))
+                && sfx != e.suffix
             {
-                app.run("export.update", json!({"ids": ids, "index": i, "size": s}));
+                app.run("export.update", json!({"ids": ids, "index": i, "suffix": sfx}));
                 active = true;
             }
         }
-        if let Some(sfx) = widgets::text_field(ui, Id::unique(("export_suffix", i)), &e.suffix, suffix_w, tr("Suffix"))
-            && sfx != e.suffix
-        {
-            app.run("export.update", json!({"ids": ids, "index": i, "suffix": sfx}));
-            active = true;
-        }
-        let mut resp = widgets::dropdown(ui, e.format.label(), format_w, None);
-        if let Some(tip) = format_tip(e.format) {
+        let mut resp = if let Some(action) = *choice {
+            widgets::dropdown(ui, action.label(cn), ui.available_width() - button - gap, None)
+        } else {
+            widgets::dropdown(ui, e.format.label(), format_w, None)
+        };
+        if choice.is_none() && let Some(tip) = format_tip(e.format) {
             resp = resp.on_hover_text(tip);
         }
         menu_popup(&resp).show(|ui| {
@@ -333,48 +369,62 @@ fn setting_row(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId], i: usize, e: &Expo
                         if f == ExportFormat::Svg { app.session.prefs.svg_choices.map(svg_params).unwrap_or(json!({})) } else { json!({}) };
                     params["ids"] = json!(ids);
                     params["index"] = json!(i);
+                    *choice = None;
                     params["format"] = json!(f.ext());
                     app.run("export.update", params);
                     active = true;
                     ui.close();
                 }
             }
-        });
-        let more = icons::button(ui, Icon::Dots, button, false, tr("Export settings"));
-        if more.clicked() {
-            active = true;
-        }
-        egui::Popup::from_toggle_button_response(&more)
-            .id(Id::unique(("export_more", i)))
-            .width(216.0)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                if let Some(mut params) = advanced_options(ui, e, text, file) {
-                    params["ids"] = json!(ids);
-                    params["index"] = json!(i);
-                    if e.format == ExportFormat::Svg
-                        && let Ok(updated) = figcraft_engine::cmd::file::export_setting("export.update", e.clone(), &params)
-                    {
-                        let choices = svg_values(&updated);
-                        if let Some(map) = params.as_object_mut()
-                            && let Value::Object(all) = svg_params(choices)
-                        {
-                            map.extend(all);
-                        }
-                        if app.run("export.update", params).is_some() {
-                            app.session.prefs.svg_choices = Some(choices);
-                            app.save_prefs();
-                        }
-                    } else {
-                        app.run("export.update", params);
+            if menu {
+                for action in [ExportAction::Ai, ExportAction::VectorCraft] {
+                    if action == ExportAction::VectorCraft && !cfg!(target_os = "macos") { continue; }
+                    if menu_row(ui, action.label(cn), "", 0., |_, _, _| {}).on_hover_text(action.note(cn)).clicked() {
+                        *choice = Some(action);
+                        active = true;
+                        ui.close();
                     }
-                    active = true;
                 }
-            });
+            }
+        });
+        if choice.is_none() {
+            let more = icons::button(ui, Icon::Dots, button, false, tr("Export settings"));
+            if more.clicked() {
+                active = true;
+            }
+            egui::Popup::from_toggle_button_response(&more)
+                .id(Id::unique(("export_more", i)))
+                .width(216.0)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    if let Some(mut params) = advanced_options(ui, e, text, file) {
+                        params["ids"] = json!(ids);
+                        params["index"] = json!(i);
+                        if e.format == ExportFormat::Svg
+                            && let Ok(updated) = figcraft_engine::cmd::file::export_setting("export.update", e.clone(), &params)
+                        {
+                            let choices = svg_values(&updated);
+                            if let Some(map) = params.as_object_mut()
+                                && let Value::Object(all) = svg_params(choices)
+                            {
+                                map.extend(all);
+                            }
+                            if app.run("export.update", params).is_some() {
+                                app.session.prefs.svg_choices = Some(choices);
+                                app.save_prefs();
+                            }
+                        } else {
+                            app.run("export.update", params);
+                        }
+                        active = true;
+                    }
+                });
+        }
         if icons::button(ui, Icon::Minus, button, false, tr("Remove export setting")).clicked() {
-            app.run("export.remove", json!({"ids": ids, "index": i}));
+            if app.run("export.remove", json!({"ids": ids, "index": i})).is_some() { *removed = Some(i); }
         }
     });
+    if choice.is_some() { return active; }
     if e.format == ExportFormat::Pdf {
         print_row(app, ui, ids, i, &e.print);
     }

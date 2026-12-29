@@ -101,3 +101,51 @@ fn a_transparent_image_pixel_over_nothing_selects_nothing() {
     assert_eq!(click(&mut s, 10.0, 10.0), Vec::<NodeId>::new(), "the clear corner reaches nothing");
     assert_eq!(click(&mut s, 410.0, 10.0), vec![opaque], "the same corner of an opaque image is its own");
 }
+
+#[test]
+fn hollow_image_fallback_keeps_lower_objects_and_deep_picks_accessible() {
+    let mut p = figcraft_render::Pixmap::new(200, 200).unwrap();
+    for (i, px) in p.data_mut().chunks_exact_mut(4).enumerate() {
+        let x = (i % 200) as f64 - 100.;
+        let y = (i / 200) as f64 - 100.;
+        if (80.0..81.0).contains(&x.hypot(y * 2.)) {
+            px.fill(255);
+        }
+    }
+    let data = base64::engine::general_purpose::STANDARD.encode(figcraft_render::encode_png(&p).unwrap());
+    let mut s = Session::new();
+    let lower = id(&ex(&mut s, "shape.rectangle", json!({"x": 65, "y": 90, "width": 20, "height": 20, "props": {"fill": "#0000FF"}})));
+    let image = id(&ex(&mut s, "image.place", json!({"data": data, "x": 0, "y": 0, "width": 200, "height": 200})));
+    ex(&mut s, "select.none", json!({}));
+    let pick = |x, y, zoom, deep| s.hit_pick(s.doc().unwrap(), s.page().unwrap(), figcraft_geom::Point::new(x,y), 2. / zoom, deep);
+    assert_eq!(pick(100., 100., 1., false), Some(image));
+    assert_eq!(pick(100., 100., 1., true), None);
+    assert_eq!(pick(75., 100., 1., false), Some(lower));
+    assert_eq!(pick(8., 8., 1., false), None);
+    assert_eq!(pick(182.5, 100., 1., false), Some(image));
+    assert_eq!(pick(182.5, 100., 4., false), None);
+    ex(&mut s, "node.set", json!({"ids": [image], "props": {"rotation": 30}}));
+    let center = s.doc().unwrap().world_transform(image) * figcraft_geom::Point::new(100., 100.);
+    assert_eq!(click(&mut s, center.x, center.y), vec![image]);
+    s.ds_mut().unwrap().view.snap_pixel = false;
+    s.ds_mut().unwrap().view.snap_objects = false;
+    for (kind, delta) in [(PointerKind::Down, 0.), (PointerKind::Move, 24.), (PointerKind::Up, 24.)] {
+        s.pointer(&PointerEvent::at(kind, center.x + delta, center.y, 1.)).unwrap();
+    }
+    let moved = s.doc().unwrap().world_transform(image) * figcraft_geom::Point::new(100., 100.);
+    assert!((moved.x - center.x - 24.).abs() < 0.01, "center {center:?} moved {moved:?}");
+}
+
+#[test]
+fn selected_png_can_drag_from_clear_margin_on_a_frame() {
+    let mut s = Session::new();
+    let frame = id(&ex(&mut s, "frame.create", json!({"x": 0, "y": 0, "width": 500, "height": 500})));
+    let image = id(&ex(&mut s, "image.place", json!({"parent":frame, "data":disc(200, 60.), "x":100, "y":100, "width":200, "height":200})));
+    ex(&mut s, "select.set", json!({"ids":[image]}));
+    let origin = s.doc().unwrap().world_transform(image) * figcraft_geom::Point::new(30., 30.);
+    for (kind, delta) in [(PointerKind::Down, 0.), (PointerKind::Move, 30.), (PointerKind::Up, 30.)] {
+        s.pointer(&PointerEvent::at(kind, origin.x + delta, origin.y, 1.)).unwrap();
+    }
+    let moved = s.doc().unwrap().world_transform(image) * figcraft_geom::Point::new(30., 30.);
+    assert!((moved.x - origin.x - 30.).abs() < 0.01, "origin {origin:?} moved {moved:?}");
+}

@@ -75,7 +75,12 @@ impl Session {
     pub fn hit_pick_opts(&self, doc: &Document, page: NodeId, p: Point, tol: f64, opts: figcraft_doc::geometry::HitOpts) -> Option<NodeId> {
         let sel = self.selection();
         let result = crate::booleans::result_outline(doc, &sel);
-        let image = |paint: &figcraft_color::ImagePaint, n: &figcraft_doc::Node, lp: Point| crate::canvas::image_hit::coverage(doc, paint, n, lp);
+        let transparent = std::cell::Cell::new(false);
+        let image = |paint: &figcraft_color::ImagePaint, n: &figcraft_doc::Node, lp: Point| {
+            let covered = crate::canvas::image_hit::coverage(doc, paint, n, lp);
+            if covered == Some(false) { transparent.set(true); }
+            covered
+        };
         let focus = self.ds().ok().and_then(crate::DocState::focused);
         // Outline mode draws no fills: shapes are clicked on their outlines, reaching what's behind.
         if let Some(v) = self.ds().ok().map(|d| &d.view).filter(|v| v.outlines) {
@@ -83,10 +88,19 @@ impl Session {
             let also = figcraft_doc::geometry::OutlineHits { hidden: v.outline_hidden, bounds: v.outline_bounds };
             return figcraft_doc::geometry::hit_outlines(doc, focus.unwrap_or(page), p, tol, Some(&result), also);
         }
-        match focus {
-            Some(f) => figcraft_doc::geometry::hit_in_opts(doc, f, p, tol, Some(&result), opts, Some(&image)),
-            None => figcraft_doc::geometry::hit_leaf_opts(doc, page, p, tol, Some(&result), opts, Some(&image)),
+        let pick = |coverage: figcraft_doc::geometry::ImageCoverage<'_>| match focus {
+            Some(f) => figcraft_doc::geometry::hit_in_opts(doc, f, p, tol, Some(&result), opts, coverage),
+            None => figcraft_doc::geometry::hit_leaf_opts(doc, page, p, tol, Some(&result), opts, coverage),
+        };
+        let hit = pick(Some(&image));
+        if opts.deep || opts.locked || !transparent.get() || hit.is_some_and(|id| !doc.node(id).is_some_and(|n| n.kind.is_frame_like())) {
+            return hit;
         }
+        // A real lower layer wins. A containing frame's background may yield to its image.
+        pick(Some(&|paint, n, lp| {
+            let radius = hit.is_none_or(|id| doc.is_ancestor(id, n.id)).then_some(tol * 1.5);
+            crate::canvas::image_hit::sample(doc, paint, n, lp, radius)
+        }))
     }
 
     /// Enter with a shape or frame tool (`tool.place`): what a click with it makes, centred on `at`

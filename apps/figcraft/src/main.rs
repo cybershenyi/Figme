@@ -526,6 +526,10 @@ fn main() -> eframe::Result {
     // report or retry prompt just like File > Open.
 
     figcraft_ui_egui::i18n::set(&session.prefs.language, figcraft_ui_egui::Services::system_language(&svc).as_deref());
+    if svc.prefs.is_none() && session.prefs.language == "system" {
+        session.prefs.language = figcraft_ui_egui::i18n::current_code().to_owned();
+        session.prefs_unsaved = true;
+    }
     let mut fig = FigApp::new(session, Box::new(svc));
     if !nightly && port.is_none() && args.join.is_none()
         && let Some(dir) = services::config_dir()

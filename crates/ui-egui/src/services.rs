@@ -76,6 +76,8 @@ pub trait Services {
     fn confirm_app_quit(&self) -> bool { false }
     /// A synchronous clipboard write with a verifiable result.
     fn try_copy_prompt(&mut self, _text: &str) -> bool { false }
+    /// Bring an existing standalone save panel back when a picker is already pending.
+    fn raise_pending_save(&self) {}
     /// A layer copy. A desktop may offer a named SVG file alongside the same inline markup.
     fn clipboard_set_svg(&mut self, svg: &str, _name: &str) {
         self.clipboard_set_text(svg);

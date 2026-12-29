@@ -185,21 +185,21 @@ fn system_language() -> Option<String> {
     #[cfg(target_os = "windows")]
     {
         windows::System::UserProfile::GlobalizationPreferences::Languages()
-            .and_then(|l| l.GetAt(0))
-            .map(|s| s.to_string())
+            .and_then(|languages| {
+                let mut tags = Vec::new();
+                for i in 0..languages.Size()? {
+                    tags.push(languages.GetAt(i)?.to_string());
+                }
+                Ok(tags.join(","))
+            })
             .inspect_err(|e| log::info!("language: can't read the system languages: {e}"))
             .ok()
     }
-    // `defaults` prints a list: ( "es-ES", en ).
     #[cfg(target_os = "macos")]
     {
-        let out = std::process::Command::new("defaults").args(["read", "-g", "AppleLanguages"]).output().ok()?;
-        let list: Vec<String> = String::from_utf8_lossy(&out.stdout)
-            .split(['(', ',', ')'])
-            .map(|s| s.trim().trim_matches('"').to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        Some(list.join(","))
+        let languages = objc2_foundation::NSLocale::preferredLanguages();
+        let tags: Vec<_> = (0..languages.count()).map(|i| languages.objectAtIndex(i).to_string()).collect();
+        (!tags.is_empty()).then(|| tags.join(","))
     }
     // gettext's `LANGUAGE` priority list ("fr:de"), then the locale ("fr_FR.UTF-8").
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -699,6 +699,11 @@ fn dialog(title: &str) -> rfd::AsyncFileDialog {
     PARENT.with(|p| p.borrow().clone()).unwrap_or_default().set_title(title)
 }
 
+#[cfg(target_os = "macos")]
+thread_local! {
+    static SAVE_PANEL: RefCell<Option<objc2::rc::Retained<objc2_app_kit::NSSavePanel>>> = const { RefCell::new(None) };
+}
+
 // Keep PDF saves independent of AppKit's sheet dismissal animation. The
 // app's pending picker pins the target document until completion.
 #[cfg(target_os = "macos")]
@@ -708,7 +713,14 @@ fn pdf_panel(extension: &'static str, title: &str, name: &str, folder: Option<Pa
     use objc2_foundation::{NSArray, NSString, NSURL};
     use std::{rc::Rc, task::{Poll, Waker}};
     let Some(mtm) = MainThreadMarker::new() else { return Box::pin(async { None }) };
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    let owner = app.keyWindow().or_else(|| app.mainWindow()).or_else(|| {
+        let windows = app.windows();
+        (0..windows.count()).map(|i| windows.objectAtIndex(i)).find(|w| w.isVisible() && w.canBecomeMainWindow())
+    });
     let panel = NSSavePanel::savePanel(mtm);
+    panel.setHidesOnDeactivate(true);
+    panel.setLevel(owner.as_ref().map_or(1, |w| w.level() + 1));
     panel.setTitle(Some(&NSString::from_str(title)));
     panel.setNameFieldStringValue(&NSString::from_str(name));
     #[allow(deprecated)]
@@ -720,13 +732,29 @@ fn pdf_panel(extension: &'static str, title: &str, name: &str, folder: Option<Pa
     let reply = state.clone();
     let source = panel.clone();
     let callback = block2::RcBlock::new(move |response: isize| {
+        SAVE_PANEL.with(|slot| slot.take());
         let path = if response == NSModalResponseOK {
             source.URL().and_then(|url| url.path()).map(|s| PathBuf::from(s.to_string()))
         } else { None };
         let (_, waker) = reply.replace((Some(path), None));
         if let Some(waker) = waker { waker.wake(); }
     });
+    SAVE_PANEL.with(|slot| slot.replace(Some(panel.clone())));
     panel.beginWithCompletionHandler(&callback);
+    // AppKit finalizes the expanded panel size in beginWithCompletionHandler.
+    if let Some(owner) = owner {
+        let frame = owner.frame();
+        let size = panel.frame().size;
+        let mut x = frame.origin.x + (frame.size.width - size.width) / 2.;
+        let mut y = frame.origin.y + (frame.size.height - size.height) / 2.;
+        if let Some(screen) = owner.screen() {
+            let area = screen.visibleFrame();
+            x = x.clamp(area.origin.x, area.origin.x + (area.size.width - size.width).max(0.));
+            y = y.clamp(area.origin.y, area.origin.y + (area.size.height - size.height).max(0.));
+        }
+        panel.setFrameOrigin(objc2_foundation::NSPoint::new(x, y));
+    }
+    panel.makeKeyAndOrderFront(None);
     Box::pin(std::future::poll_fn(move |cx| {
         let mut slot = state.borrow_mut();
         if let Some(path) = slot.0.take() {
@@ -881,6 +909,13 @@ impl Services for Desktop {
         remembering(self.last_folder.clone(), pick, true)
     }
     fn confirm_app_quit(&self) -> bool { cfg!(target_os = "macos") }
+    #[cfg(target_os = "macos")]
+    fn raise_pending_save(&self) {
+        if let Some(panel) = SAVE_PANEL.with(|slot| slot.borrow().clone()) {
+            if panel.isMiniaturized() { panel.deminiaturize(None); }
+            panel.makeKeyAndOrderFront(None);
+        }
+    }
     fn try_copy_prompt(&mut self, text: &str) -> bool {
         if self.clipboard.is_none() {
             self.clipboard = arboard::Clipboard::new().ok();

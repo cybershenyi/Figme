@@ -466,6 +466,16 @@ pub(super) fn export_layers(s: &mut Session, p: &Value) -> Result<Value> {
     let (mut jobs, extra) = match layout {
         Some(l) => super::app_layout::layout_jobs(doc, &ids, l, MAX_EXPORT_FILES),
         None if assets => (crate::devinspect::asset_jobs(doc, &ids), Vec::new()),
+        None if p.get("settingIndices").is_some() => {
+            let indices = p["settingIndices"].as_array().ok_or_else(|| bad(cmd, "expected export setting indices"))?
+                .iter().map(|v| v.as_u64().and_then(|i| usize::try_from(i).ok()).ok_or_else(|| bad(cmd, "invalid export setting index")))
+                .collect::<Result<std::collections::BTreeSet<_>>>()?;
+            let items = ids.iter().filter_map(|id| {
+                let settings = &doc.node(*id)?.exports;
+                Some((*id, settings.iter().enumerate().filter(|(i, _)| indices.contains(i)).map(|(_, e)| e.clone()).collect()))
+            });
+            (jobs_for(items, doc), Vec::new())
+        }
         None => (export_jobs(doc, &ids), Vec::new()),
     };
     if let Some(defaults) = p.get("svgChoices") {

@@ -329,6 +329,7 @@ impl FigApp {
         done: impl FnOnce(&mut FigApp, Picked) + 'static,
     ) {
         if self.pending_dialog.is_some() {
+            self.services.raise_pending_save();
             return;
         }
         let doc = if pin { self.session.ds().ok().filter(|d| self.shows(d.uid)).map(|d| d.uid) } else { None };
