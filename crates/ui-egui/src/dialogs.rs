@@ -839,7 +839,10 @@ fn show_changelog(ctx: &Context, open: &mut bool) {
             for line in include_str!("../../../CHANGELOG.md").lines() {
                 if let Some(version) = line.strip_prefix("## ") {
                     ui.add_space(8.0);
-                    ui.heading(format!("Figme {version}"));
+                    ui.heading(version);
+                } else if let Some(section) = line.strip_prefix("### ") {
+                    ui.add_space(8.0);
+                    ui.strong(section);
                 } else if let Some((topic, detail)) = line.strip_prefix("- **").and_then(|s| s.split_once("**")) {
                     ui.add_space(6.0);
                     ui.strong(topic);

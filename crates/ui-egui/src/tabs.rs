@@ -151,18 +151,20 @@ fn copy_for_ai(app: &mut FigApp, ui: &mut Ui, r: Rect, t: &Tokens, cn: bool) {
     crate::a11y::named_button(&resp, label);
     let p = ui.painter();
     let hover = resp.hovered() || resp.has_focus();
-    let (fg, bg) = if t.dark {
-        (Color32::from_rgb(81, 225, 177), Color32::from_rgb(23, 61, 53))
-    } else {
-        (Color32::from_rgb(0, 117, 86), Color32::from_rgb(229, 246, 240))
-    };
-    let color = if enabled { fg } else { t.icon_secondary.gamma_multiply(0.55) };
-    let tint = if !enabled { t.hover } else if resp.is_pointer_button_down_on() {
-        bg.lerp_to_gamma(fg, 0.22)
-    } else if hover { bg.lerp_to_gamma(fg, 0.12) } else { bg };
-    p.rect_filled(r.shrink2(vec2(0., 1.)), CornerRadius::same(7), tint);
+    let now = ui.input(|i| i.time);
+    let doc = app.session.ds().ok().map(|d| d.uid);
+    let state_id = egui::Id::unique("figme-mcp-copy-success");
+    let success = ui.data(|d| d.get_temp::<(Option<u64>, f64)>(state_id))
+        .is_some_and(|(uid, until)| enabled && uid == doc && now < until);
+    if success { ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)); }
+    let color = if !enabled { t.icon_secondary.gamma_multiply(0.55) }
+        else if success { if t.dark { Color32::from_rgb(81, 225, 177) } else { Color32::from_rgb(0, 117, 86) } }
+        else { t.icon };
+    if enabled && (hover || resp.is_pointer_button_down_on()) {
+        p.rect_filled(r.shrink2(vec2(0., 1.)), CornerRadius::same(7), t.hover);
+    }
     let icon = Rect::from_center_size(pos2(r.left() + 17., r.center().y), Vec2::splat(16.));
-    p.text(pos2(r.left() + 30., r.center().y), Align2::LEFT_CENTER, "MCP", crate::theme::semibold(12.), color);
+    p.text(pos2(r.left() + 30., r.center().y), Align2::LEFT_CENTER, "MCP", regular(12.), color);
     let ctx = ui.ctx();
     let cached = ui.data(|data| data.get_temp::<egui::TextureHandle>(egui::Id::unique("figme-mcp-svg")));
     let handle = cached.unwrap_or_else(|| {
@@ -177,7 +179,12 @@ fn copy_for_ai(app: &mut FigApp, ui: &mut Ui, r: Rect, t: &Tokens, cn: bool) {
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique("figme-mcp-svg"), handle.clone()));
         handle
     });
-    p.image(handle.id(), icon, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), color);
+    if success {
+        p.line_segment([pos2(icon.left()+3., icon.center().y), pos2(icon.left()+7., icon.bottom()-3.)], Stroke::new(2., color));
+        p.line_segment([pos2(icon.left()+7., icon.bottom()-3.), pos2(icon.right()-2., icon.top()+3.)], Stroke::new(2., color));
+    } else {
+        p.image(handle.id(), icon, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), color);
+    }
     if !enabled || !resp.clicked() || app.control_synthetic { return; }
     let consent = figcraft_engine::agents_consent(app.session.prefs.connect_agents);
     if !app.agents.as_ref().map_or(consent, |agents| agents.allowed(consent)) {
@@ -186,6 +193,8 @@ fn copy_for_ai(app: &mut FigApp, ui: &mut Ui, r: Rect, t: &Tokens, cn: bool) {
         return;
     }
     let copied = ai_prompt(app, cn).is_some_and(|s| app.services.try_copy_prompt(&s));
+    if copied { ui.data_mut(|d| d.insert_temp(state_id, (doc, now + 1.5))); }
+    else { ui.data_mut(|d| d.remove::<(Option<u64>, f64)>(state_id)); }
     app.toast(match (copied, cn) {
         (true, true) => "已复制连接指令，可直接粘贴到 Codex、Claude Code 等 AI 工具的对话框中。",
         (true, false) => "Copied. Paste into Codex, Claude Code or another MCP chat.",

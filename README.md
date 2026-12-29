@@ -2,15 +2,22 @@
 
 Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌面设计工具，优化了界面、PDF 导入导出、画板编辑等多处细节，提升了对中文 PDF 的兼容性。我还加入了 AI 位图编辑、选区修复和类似 Photoshop 的动作录制与回放功能。
 
-## 0.21.16 这次改了什么
+## 0.21.17 · 顶栏与导出优化、同步上游更新
 
-- **一键连接 AI**　点语言切换左边的 MCP 按钮，复制指令发给 AI。切换选区、页面或标签后，链接仍指向原文档，关闭重开后请重新复制。
-- **退出确认**　Mac 上按 ⌘Q 会先询问是否退出，默认取消。确认后继续原有的未保存文件处理流程。
-- **VectorCraft 字宽和字高**　打开带 PDF 兼容数据的 .vectorcraft 工程时，能匹配到原始样式的可编辑文字会保留字号、字宽和字高。
-- **多页导入**　PDF 和 PDF 兼容 AI 可一次导入超过 100 页。优先保留 AI 原画板布局，超过 100 页且没有原布局时按页码分行排列。
-- **PDF 字体**　优先匹配本机同款字体，修复部分内嵌字体输入 Q、q 等字符后显示空白的问题。
-- **导出菜单**　选中画板后，点「导出」旁的「＋」即可添加导出设置、导出 AI 或 VectorCraft 工程。
-- **CDR 导入**　安装 Inkscape 1.4 或更高版本后，可打开或拖入 CorelDRAW 文件。复杂效果和文字请核对转换结果。
+### Figme 更新
+
+- **顶栏更清晰**　MCP 链环和文字调细，配色与语言、缩放按钮统一。复制成功后短暂显示绿色对勾。
+- **等宽数字**　文件大小和 Mac 内存占用采用等宽数字，读数刷新时同一位的数字保持对齐。
+- **合并导出 PDF**　Mac 保存窗口会在当前窗口前方居中打开，再次点击可唤回已有窗口。
+- **导出格式**　点「＋」直接添加导出设置，在格式列表中选择 AI（PDF 兼容）或 VectorCraft。导出 VectorCraft 需在 Mac 上安装对应应用。
+- **透明 PNG**　细线和空心图案更容易选中，透明处有其他对象时优先选中下层。
+- **首次启动**　根据系统首选语言设置界面，保留已有的语言选择。
+
+### 上游 FigCraft 更新
+
+- **跨页原型**　原型连线可以跳转到其他页面的画板。
+- **PDF 图片质量**　在 PDF 导出设置中选择低、中、高画质，平衡图片清晰度与文件大小。
+- **局域网协作**　可在局域网内创建私有协作会话，通过一次性邀请让同事加入。
 
 ## 画板和文字编辑
 
@@ -117,8 +124,8 @@ Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌�
 
 ## 下载
 
-- **[Mac 0.21.16（Apple 芯片）](https://github.com/cybershenyi/Figme/releases/download/v0.21.16/Figme-macOS-arm64.zip)**　解压后打开 `Figme.app`。使用 Developer ID 签名，已通过 Apple 公证并装订票据。
-- **[Windows 0.21.16（x64）](https://github.com/cybershenyi/Figme/releases/download/v0.21.16/Figme-Windows-x64.zip)**　完整解压后运行 `Figme.exe`。Windows 版未签名。
+- **[Mac 0.21.17（Apple 芯片）](https://github.com/cybershenyi/Figme/releases/download/v0.21.17/Figme-macOS-arm64.zip)**　解压后打开 `Figme.app`。使用 Developer ID 签名，已通过 Apple 公证并装订票据。
+- **[Windows 0.21.17（x64）](https://github.com/cybershenyi/Figme/releases/download/v0.21.17/Figme-Windows-x64.zip)**　完整解压后运行 `Figme.exe`。Windows 版未签名。
 
 [查看更新日志和历史版本](https://github.com/cybershenyi/Figme/releases)
 

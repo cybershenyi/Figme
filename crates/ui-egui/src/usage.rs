@@ -79,7 +79,8 @@ pub fn draw(app: &FigApp, ui: &mut Ui, r: Rect, t: &Tokens) {
         if let Some(n) = value {
             let text = units(n);
             if let Some((number, unit)) = text.split_once(' ') {
-                let digits = painter.text(at(start), Align2::LEFT_CENTER, number, regular(11.), color);
+                // egui bundles Hack as the first monospace face on both desktop platforms.
+                let digits = painter.text(at(start), Align2::LEFT_CENTER, number, egui::FontId::monospace(11.), color);
                 painter.text(at(start + digits.width() + 3.), Align2::LEFT_CENTER, unit, regular(11.), color);
             }
         } else {
