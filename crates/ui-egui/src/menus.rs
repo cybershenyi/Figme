@@ -22,6 +22,8 @@ mod tree;
 pub(crate) use clipboard::decode_pasted_image;
 pub use clipboard::paste;
 pub(crate) use clipboard::paste_event;
+#[cfg(test)]
+pub(crate) use clipboard::paste_from_menu;
 use clipboard::text_layers_text;
 pub(crate) use clipboard::{paste_mind_image, paste_mind_list, paste_mind_topics};
 use palette::palette;
@@ -59,7 +61,7 @@ pub const UI_COMMANDS: &[&str] = &[
 
 /// Engine commands that need parameters whose values [`invoke`] asks for in a dialog, so the
 /// Actions palette offers them though no menu lists them.
-pub const ASKED_IN_UI: &[&str] = &["motion.fromStates", "vector.generate"];
+pub const ASKED_IN_UI: &[&str] = &["motion.fromStates", "vector.generate", "board.saveTemplate"];
 
 /// Dev Mode (the Inspect tab) refuses command `id` from the menus, shortcuts, clipboard, the
 /// Pages list, the layers panel, files dropped on the canvas and the Assets panel: it edits the
@@ -142,6 +144,7 @@ pub fn invoke(app: &mut FigApp, id: &str) {
         }
         // Layers marked on their smart-selection rings duplicate in line, making room in the row.
         "edit.duplicate" if app.ui_context.clone().is_some_and(|ctx| crate::selection_spacing::duplicate_marked(app, &ctx)) => {}
+        "library.acceptUpdates" => crate::assets_panel::open_update_review(app),
         "file.open" => app.open_dialog(),
         // From the keyboard, a menu or the Actions palette, typing goes on in what was made.
         "board.nextSticky" | "board.mindMapAdd" | "board.mindMap" | "board.codeBlock" => {
@@ -248,10 +251,13 @@ pub fn invoke(app: &mut FigApp, id: &str) {
         "edit.findReplace" => app.ui.find = Some(Default::default()),
         // The Actions palette invokes commands without parameters. These values are edited in
         // Preferences; sending an empty object would either fail or silently reset a preference.
-        "pref.language" | "pref.userName" | "pref.publishServer" | "pref.nudge" | "pref.accentColor" => {
+        "pref.language" | "pref.userName" | "pref.publishServer" | "pref.nudge" | "pref.accentColor" | "pref.toolForeground" => {
             app.run("app.preferences", json!({}));
         }
         // The file name in the left panel's header turns into its editor, the name selected.
+        "file.rename" if app.session.front_is_hosted() => {
+            app.run_user(id, json!({"name": ""}));
+        }
         "file.rename" => {
             app.ui.left_tab = crate::LeftTab::File;
             app.ui.open_left_panel();
@@ -259,8 +265,15 @@ pub fn invoke(app: &mut FigApp, id: &str) {
         }
         "text.link" => app.ui.menu_input = Some(crate::dialogs::MenuInput::Link(String::new())),
         "vector.offset" => app.ui.menu_input = Some(crate::dialogs::MenuInput::Offset(0.0)),
-        "vector.simplify" => app.ui.menu_input = Some(crate::dialogs::MenuInput::Simplify(crate::dialogs::SIMPLIFY_DEFAULT)),
+        "vector.simplify" => {
+            if app.simplify_refused() {
+                return;
+            }
+            let amount = crate::dialogs::SIMPLIFY_DEFAULT;
+            app.ui.menu_input = Some(crate::dialogs::MenuInput::Simplify { amount, preview: amount });
+        }
         "object.moveToPage" => app.ui.menu_input = Some(crate::dialogs::MenuInput::MoveToPage),
+        "board.saveTemplate" => app.ui.menu_input = Some(crate::dialogs::MenuInput::SaveTemplate { name: String::new(), confirm: false }),
         "motion.fromStates" => app.ui.menu_input = Some(crate::dialogs::MenuInput::MotionFromStates),
         // The description is typed in the Agent tab's composer.
         #[cfg(not(target_arch = "wasm32"))]
@@ -332,9 +345,9 @@ pub fn invoke(app: &mut FigApp, id: &str) {
                 app.ui.text_copy = rich;
             }
         }
-        "edit.paste" => paste(app, None, None),
+        "edit.paste" => clipboard::paste_from_menu(app, None),
         "edit.pasteReplace" => clipboard::paste_replace(app),
-        "file.close" if app.session.ds().is_ok_and(|d| d.is_dirty() && d.branch_of.is_none()) => {
+        "file.close" if app.session.ds().is_ok_and(|d| d.is_dirty() && d.branch_of.is_none() && !d.hosted) => {
             crate::windows::ask_close_tab(app, app.session.active);
         }
         _ => {
@@ -456,7 +469,7 @@ pub(crate) fn poll_gif_export(app: &mut FigApp) {
 }
 
 /// The page's Motion timeline in `format`: JSON at once, a video (`mp4`, `webm`) after a dialog
-/// asks its frame rate ([`crate::dialogs::MenuInput::VideoExport`], the timeline's to start with).
+/// asks its quality and frame rate ([`crate::dialogs::MenuInput::VideoExport`], the timeline's to start with).
 /// A video of `node` (a top-level frame) shows that frame alone, at its own size.
 pub(crate) fn export_motion(app: &mut FigApp, format: &'static str, node: Option<figcraft_doc::NodeId>) {
     #[cfg(not(target_arch = "wasm32"))]
@@ -464,7 +477,8 @@ pub(crate) fn export_motion(app: &mut FigApp, format: &'static str, node: Option
         let Ok(page) = app.session.page() else { return };
         let Ok(ds) = app.session.ds() else { return };
         let fps = ds.doc.timelines.get(&page).copied().unwrap_or_default().sanitized().fps;
-        app.ui.menu_input = Some(crate::dialogs::MenuInput::VideoExport { doc: ds.uid, page, format, fps, node });
+        app.ui.menu_input =
+            Some(crate::dialogs::MenuInput::VideoExport { doc: ds.uid, page, format, fps, quality: figcraft_format::video::DEFAULT_QUALITY, node });
         return;
     }
     // The browser version exports no video, so there is no frame to scope.
@@ -485,6 +499,7 @@ pub(crate) fn export_video_at(
     page: figcraft_doc::NodeId,
     format: &'static str,
     fps: u32,
+    quality: u8,
     node: Option<figcraft_doc::NodeId>,
 ) {
     let Ok(forward) = app.session.bring_forward(&json!(doc)) else {
@@ -494,7 +509,7 @@ pub(crate) fn export_video_at(
     let file = app.session.doc().ok();
     let name = node.and_then(|n| file?.node(n)).map(|n| n.name.clone());
     let name = name.or_else(|| file.map(|d| d.name.clone())).unwrap_or_else(|| "Untitled".into());
-    let mut params = json!({"format": format, "page": page.0, "fps": fps});
+    let mut params = json!({"format": format, "page": page.0, "fps": fps, "quality": quality});
     if let Some(node) = node {
         // The frame's box as designed, held still, not what it and its content cover over the timeline.
         params["node"] = json!(node.0);
@@ -583,6 +598,15 @@ pub fn available(id: &str) -> bool {
         && !platform_hides(id)
 }
 
+/// Command `id` can't be used on the file in front, as its page keeps and names it.
+pub(crate) fn hosted_refuses(app: &FigApp, id: &str) -> bool {
+    match id {
+        "file.close" => app.session.ds().is_ok_and(|d| d.hosted),
+        "file.rename" => app.session.front_is_hosted(),
+        _ => false,
+    }
+}
+
 /// Commands this platform can't run, left out of its menus: the browser can neither start another
 /// app nor see the file it saves, has no video encoder, and has no Agent tab to draw a vector with.
 pub fn platform_hides(id: &str) -> bool {
@@ -637,7 +661,7 @@ fn menu_level(app: &mut FigApp, ui: &mut Ui, prefix: &str) -> bool {
             }
             // One window in the browser.
             let applicable = applicable(app, m.id);
-            let enabled = applicable && available(m.id) && !(m.id == "window.new" && ui.ctx().embed_viewports());
+            let enabled = applicable && available(m.id) && !hosted_refuses(app, m.id) && !(m.id == "window.new" && ui.ctx().embed_viewports());
             let checked = figcraft_engine::cmd::view::checked(&app.session, m.id).unwrap_or(false);
             let (hit, highlighted) =
                 item_row(ui, &i18n::menu_item(m.id, m.label), crate::shortcuts::shortcut(m.id).unwrap_or(""), enabled, checked, &t);
@@ -964,6 +988,13 @@ pub fn popups(app: &mut FigApp, ctx: &egui::Context) {
                 {
                     entries.insert(at + 1, entry);
                 }
+                // Board objects can be kept as your own template.
+                if has_sel
+                    && app.session.doc().is_ok_and(figcraft_engine::board::is_board)
+                    && let Some(at) = entries.iter().position(|e| e.1 == "object.wrapInSection")
+                {
+                    entries.insert(at + 1, (tr("Save as template…"), "board.saveTemplate"));
+                }
                 if let Some(label) = &combine
                     && let Some(at) = entries.iter().position(|e| e.1 == "component.create")
                 {
@@ -1066,7 +1097,7 @@ pub fn popups(app: &mut FigApp, ctx: &egui::Context) {
                     if item(ui, label, sc, available(id), false, &t) {
                         if *id == "edit.paste" {
                             let p = app.to_page(pos);
-                            paste(app, None, Some((p.x, p.y)));
+                            clipboard::paste_from_menu(app, Some((p.x, p.y)));
                         } else {
                             invoke(app, id);
                         }

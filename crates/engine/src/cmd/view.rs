@@ -77,6 +77,7 @@ const PREF_TOGGLES: &[(&str, PrefRead)] = &[
     ("pref.shapeColorFromSelection", |p| p.shape_color_from_selection),
     ("pref.showNewMasks", |p| p.show_new_masks),
     ("pref.highlightHover", |p| p.highlight_on_hover),
+    ("pref.importAssetsAsGroups", |p| p.import_assets_as_groups),
     ("pref.renameDuplicates", |p| p.rename_duplicates),
     ("pref.showDimensions", |p| p.show_dimensions),
     ("pref.numberKeysOpacity", |p| p.number_keys_opacity),
@@ -119,6 +120,17 @@ fn pixel_preview(s: &mut Session, p: &Value) -> Result<Value> {
     }
     v.pixel_preview = boolean(p, "on").unwrap_or(scale.is_some() || !v.pixel_preview);
     Ok(json!({"on": v.pixel_preview, "scale": v.pixel_scale}))
+}
+
+/// Fit the page unless the caller prefers a selection and there is one to fit.
+fn zoom_fit(s: &mut Session, prefer_selection: bool) -> Result<Value> {
+    let ds = s.ds_mut()?;
+    if !(prefer_selection && ds.zoom_to_selection())
+        && let Some(bounds) = ds.doc.page_content_bounds(ds.page)
+    {
+        ds.view.fit(bounds, 256.0);
+    }
+    Ok(json!({"zoom": ds.view.zoom}))
 }
 
 /// Zoom the active document to `z` about the view's centre, keeping that point in place.
@@ -405,13 +417,8 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!("view.zoom100", "Zoom to 100%", "{}", false, |s, _| zoom_to(s, 1.0)),
         spec!("view.zoom50", "Zoom to 50%", "{}", false, |s, _| zoom_to(s, 0.5)),
         spec!("view.zoom200", "Zoom to 200%", "{}", false, |s, _| zoom_to(s, 2.0)),
-        spec!("view.zoomFit", "Zoom to fit", "{}", false, |s, _| {
-            let ds = s.ds_mut()?;
-            if let Some(b) = ds.doc.page_content_bounds(ds.page) {
-                ds.view.fit(b, 256.0);
-            }
-            Ok(json!({"zoom": ds.view.zoom}))
-        }),
+        spec!("view.zoomFit", "Zoom to fit", "{}", false, |s, _| zoom_fit(s, false)),
+        spec!("view.zoomSelectionOrFit", "Zoom to selection or fit", "{}", false, |s, _| zoom_fit(s, true)),
         spec!("view.zoomSelection", "Zoom to selection", "{}", false, |s, _| {
             let ds = s.ds_mut()?;
             ds.zoom_to_selection();
@@ -600,6 +607,24 @@ pub fn specs() -> Vec<CommandSpec> {
                 Ok(json!({"color": color, "preset": preset}))
             }
         ),
+        spec!(
+            "pref.toolForeground",
+            "Share and tool color",
+            "{color? (auto or hex #RRGGBB or #RGB)} → {color}: foreground for Share and active tools; omit to read",
+            false,
+            |s, p| {
+                const CMD: &str = "pref.toolForeground";
+                if get(p, "color").is_some() {
+                    let color = req_string(CMD, p, "color")?;
+                    let ink = crate::prefs::parse_tool_foreground(&color).ok_or_else(|| bad(CMD, "give auto or a hex colour such as #123456"))?;
+                    if ink != s.prefs.tool_foreground {
+                        s.prefs.tool_foreground = ink;
+                        s.prefs_unsaved = true;
+                    }
+                }
+                Ok(json!({"color": if s.prefs.tool_foreground.is_empty() { "auto" } else { &s.prefs.tool_foreground }}))
+            }
+        ),
         spec!("pref.keepTool", "Keep tool selected after use", "{on?}", false, |s, p| pref(s, p, |x| &mut x.keep_tool)),
         spec!(
             "pref.shapeColorFromSelection",
@@ -612,6 +637,9 @@ pub fn specs() -> Vec<CommandSpec> {
             kept_bool_pref(s, p, "pref.showNewMasks", |x| &mut x.show_new_masks)
         }),
         spec!("pref.highlightHover", "Highlight layers on hover", "{on?}", false, |s, p| pref(s, p, |x| &mut x.highlight_on_hover)),
+        spec!("pref.importAssetsAsGroups", "Import SVG assets as groups", "{on?}", false, |s, p| {
+            kept_bool_pref(s, p, "pref.importAssetsAsGroups", |x| &mut x.import_assets_as_groups)
+        }),
         spec!("pref.renameDuplicates", "Rename duplicated layers", "{on?}", false, |s, p| pref(s, p, |x| &mut x.rename_duplicates)),
         spec!("pref.showDimensions", "Show dimensions on objects", "{on?}", false, |s, p| pref(s, p, |x| &mut x.show_dimensions)),
         spec!("pref.numberKeysOpacity", "Use number keys for opacity", "{on?}", false, |s, p| pref(s, p, |x| &mut x.number_keys_opacity)),
@@ -1050,6 +1078,26 @@ mod start_on_home_tests {
         assert_eq!(s.execute("pref.startOnHome", &json!({"on": false})).unwrap()["on"], false);
         let old: crate::Prefs = serde_json::from_value(json!({"theme": "dark"})).unwrap();
         assert!(!old.start_on_home);
+    }
+
+    #[test]
+    fn tool_foreground_defaults_to_automatic_and_persists_valid_hex() {
+        let mut s = Session::new();
+        let cmd = "pref.toolForeground";
+        assert_eq!(s.execute(cmd, &json!({})).unwrap()["color"], "auto");
+        assert_eq!(s.execute(cmd, &json!({"color": "abc"})).unwrap()["color"], "#AABBCC");
+        assert!(s.prefs_unsaved);
+        s.prefs_unsaved = false;
+        for invalid in [json!("invalid"), json!("#12345678"), json!(false)] {
+            assert!(s.execute(cmd, &json!({"color": invalid})).is_err());
+        }
+        assert!(!s.prefs_unsaved);
+        let saved = serde_json::to_value(&s.prefs).unwrap();
+        assert_eq!(serde_json::from_value::<crate::Prefs>(saved).unwrap().tool_foreground, "#AABBCC");
+        assert_eq!(s.execute(cmd, &json!({"color": "auto"})).unwrap()["color"], "auto");
+        let old: crate::Prefs = serde_json::from_value(json!({"theme": "dark", "tool_foreground": 42})).unwrap();
+        assert!(old.tool_foreground.is_empty());
+        assert_eq!(old.theme, "dark");
     }
 
     #[test]

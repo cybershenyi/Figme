@@ -29,6 +29,7 @@ pub mod control;
 mod control_async;
 mod design_paste;
 pub mod dialogs;
+pub mod document_store;
 pub mod framework;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod generate_vector;
@@ -83,6 +84,8 @@ mod board_mind_layout_ui_tests;
 #[cfg(test)]
 mod board_mind_outline_ui_tests;
 #[cfg(test)]
+mod board_own_templates_ui_tests;
+#[cfg(test)]
 mod board_picker_tests;
 #[cfg(test)]
 mod board_stack_ui_tests;
@@ -120,6 +123,8 @@ mod point_accent_tests;
 mod publish_withdraw_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod rename_layers_tests;
+#[cfg(test)]
+mod sandbox_unreadable_tests;
 #[cfg(test)]
 mod scrollbar_tests;
 #[cfg(test)]
@@ -234,6 +239,8 @@ mod frame_label_tests;
 #[cfg(test)]
 mod frame_new_from_selection_tests;
 #[cfg(test)]
+mod frame_preset_menu_tests;
+#[cfg(test)]
 mod gap_handle_tests;
 #[cfg(test)]
 mod glass_drag_tests;
@@ -295,6 +302,8 @@ mod layout_scroll_click_tests;
 mod layout_settings_tests;
 #[cfg(test)]
 mod library_beacon_tests;
+#[cfg(test)]
+mod library_compare_tests;
 #[cfg(test)]
 mod link_paste_tests;
 #[cfg(test)]
@@ -411,6 +420,8 @@ mod popover_tests;
 #[cfg(test)]
 mod popup_width_tests;
 #[cfg(test)]
+mod preferences_sections_tests;
+#[cfg(test)]
 mod present_copy_link_tests;
 #[cfg(test)]
 mod present_links_tests;
@@ -478,6 +489,8 @@ mod stroke_row_tests;
 #[cfg(test)]
 mod stroke_settings_tests;
 #[cfg(test)]
+mod style_copy_tests;
+#[cfg(test)]
 mod style_folder_rename_tests;
 #[cfg(test)]
 mod style_props_tests;
@@ -513,6 +526,10 @@ mod usage_chart_tests;
 mod usage_summary_tests;
 #[cfg(test)]
 mod variable_picker_tests;
+#[cfg(test)]
+mod variables_calc_ui_tests;
+#[cfg(test)]
+mod variables_clipboard_tests;
 #[cfg(test)]
 mod variables_drag_tests;
 #[cfg(test)]
@@ -846,6 +863,9 @@ pub struct UiState {
     /// A selection box drawn from the keyboard (`select.area`), page `[x0, y0, x1, y1]` with the
     /// marquee's start at `x0, y0`.
     pub key_box: Option<[f64; 4]>,
+    /// Deferred `Ctrl+Space` tap for `select.area` on Windows/Linux: fires on release unless a
+    /// pointer press (e.g. scrubby zoom) or another key cancels it while held.
+    pub pending_select_area: bool,
     /// Pick select (#1836): the layer the pink outline is on while the keys walk the layer tree
     /// (Tab or the selection-box chord again while the box shows; Space selects it), with the uid
     /// of its document: layer ids are only unique within a document, and the pick holds only on
@@ -900,6 +920,8 @@ pub struct UiState {
     pub kept_unsaved: bool,
     /// The Export dialog is open.
     pub export_preview: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) watchface_open: bool,
     /// The Export dialog's PDF print options (bleed, marks, CMYK).
     pub pdf_print: figcraft_doc::PrintSettings,
     /// The Color profile dialog is open, with this profile chosen.
@@ -923,6 +945,8 @@ pub struct UiState {
     pub stroke_settings_anchor: Option<f32>,
     /// The style picker shows colour styles as a grid of swatches.
     pub style_grid: bool,
+    /// Pasted style IDs by open document, for placement at the bottom of Local styles.
+    pasted_styles: std::collections::BTreeMap<u64, BTreeSet<String>>,
     /// Style folders closed in the style picker.
     pub style_folds: BTreeSet<String>,
     /// The live text preview the panels show (`text.preview`'s command and params) and the
@@ -985,8 +1009,11 @@ pub struct UiState {
     /// When (monotonic [`FrameClock`], seconds) open documents next get an autosave checkpoint.
     pub next_autosave: f64,
     /// With auto-save on: when (monotonic [`FrameClock`], seconds) files with unsaved changes are next saved, and
-    /// the revisions of those files it waits on (a change restarts the wait).
+    /// the documents of those files it waits on, by identity (a change restarts the wait).
     pub auto_save_at: Option<(f64, u64)>,
+    /// With auto-save on: since when (monotonic [`FrameClock`], seconds) unsaved changes wait for
+    /// an edit in progress, and whether the window said so.
+    pub auto_save_blocked: Option<(f64, bool)>,
     /// Files being encoded for auto-save on threads of their own (tab `uid`).
     pub auto_saving: Vec<(u64, AutoSaveEncoding)>,
     /// The Assets panel shows the libraries view (publish this file, enabled libraries).
@@ -1106,6 +1133,7 @@ impl Default for UiState {
             context_menu: None,
             key_menu: false,
             key_box: None,
+            pending_select_area: false,
             pick: None,
             layer_search: false,
             layer_filter: String::new(),
@@ -1135,6 +1163,8 @@ impl Default for UiState {
             quit: false,
             kept_unsaved: false,
             export_preview: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            watchface_open: false,
             pdf_print: figcraft_doc::PrintSettings::default(),
             color_profile: None,
             style_picker: None,
@@ -1147,6 +1177,7 @@ impl Default for UiState {
             stroke_settings_button: None,
             stroke_settings_anchor: None,
             style_grid: false,
+            pasted_styles: Default::default(),
             style_folds: BTreeSet::new(),
             text_preview: None,
             text_preview_wanted: false,
@@ -1176,6 +1207,7 @@ impl Default for UiState {
             held: egui::Modifiers::NONE,
             next_autosave: 0.0,
             auto_save_at: None,
+            auto_save_blocked: None,
             auto_saving: Vec::new(),
             libraries: false,
             design_map: false,
@@ -1261,6 +1293,8 @@ pub struct FigApp {
     restore: restore::Restore,
     /// Native dialogs complete asynchronously so their modal event loop never re-enters winit.
     pending_dialog: Option<PendingDialog>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) watchface_export: Option<dialogs::WatchfaceExportState>,
     /// While a dialog's continuation runs with its pinned file put in front: the file the person
     /// had in front ([`FigApp::poll_dialog`]).
     pub(crate) dialog_front: Option<u64>,
@@ -1273,6 +1307,10 @@ pub struct FigApp {
     /// Nightly, which never opens the control channel, and in tests.
     #[cfg(not(target_arch = "wasm32"))]
     pub agents: Option<agents::Agents>,
+    /// The agent folders the Agent tab's own agent is confined to when the app has no automation
+    /// roots (#3866).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) in_app_folders: agents::InAppFolders,
     /// The active-document id when synthetic input was queued: a batch is dropped when the file
     /// changed before a UI pass applied it.
     pub(crate) control_input_doc: Option<u64>,
@@ -1318,6 +1356,8 @@ pub struct FigApp {
     pub framework_dialogs: craft_ui::dialog::DialogHost,
     /// Who FigCraft is to the framework's dialogs ([`framework::host`]).
     pub(crate) framework_host: std::sync::Arc<craft_host::Host>,
+    /// The file service of [`Self::framework_host`]: its folder picks wait here to be opened.
+    pub(crate) host_files: std::sync::Arc<framework::HostFiles>,
     /// Test-only count of the one IME observation each viewport pass makes.
     #[cfg(test)]
     pub(crate) ime_observations: u32,

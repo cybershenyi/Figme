@@ -20,6 +20,27 @@ fn main() {
     println!("cargo::rerun-if-env-changed=FIGCRAFT_OVERRIDE_VERSION");
     println!("cargo::rerun-if-env-changed=FIGCRAFT_REQUIRE_WINRES");
 
+    println!("cargo::rerun-if-env-changed=FIGME_BETA_ICON");
+    println!("cargo::rustc-check-cfg=cfg(figme_beta_icon)");
+    let version = std::env::var("FIGCRAFT_VERSION").unwrap_or_default();
+    let patch = version.rsplit('.').next().unwrap_or_default();
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
+        && (std::env::var("FIGME_BETA_ICON").as_deref() == Ok("1") || (patch.len() == 3 && patch.starts_with('0')))
+    {
+        let script = "../../packaging/macos/dock-icon.swift";
+        let source = "../../assets/app-icon/figcraft-1024.png";
+        println!("cargo::rerun-if-changed={script}");
+        println!("cargo::rerun-if-changed={source}");
+        let status = std::process::Command::new("swift")
+            .args([script, source])
+            .arg(std::env::var_os("OUT_DIR").unwrap())
+            .env("FIGME_BETA_ICON", "1")
+            .status()
+            .expect("generate macOS Beta Dock artwork");
+        assert!(status.success(), "failed to generate macOS Beta Dock artwork");
+        println!("cargo::rustc-cfg=figme_beta_icon");
+    }
+
     let nightly = match std::env::var("FIGCRAFT_BUILD_CHANNEL").as_deref() {
         Ok("nightly-v1") => {
             println!("cargo::rustc-cfg=figcraft_nightly_v1");

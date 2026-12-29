@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub fn width(rect: Rect) -> f32 {
-    if rect.width() >= 900. && !cfg!(target_arch = "wasm32") { if cfg!(target_os = "macos") { 193. } else { 93. } } else { 0. }
+    if rect.width() >= 900. && !cfg!(target_arch = "wasm32") { if cfg!(target_os = "macos") { 222. } else { 124. } } else { 0. }
 }
 #[derive(Default)]
 struct Sample {
@@ -79,7 +79,7 @@ pub fn draw(app: &FigApp, ui: &mut Ui, r: Rect, t: &Tokens) {
         if let Some(n) = value {
             let text = units(n);
             if let Some((number, unit)) = text.split_once(' ') {
-                let digits = painter.text(at(start), Align2::LEFT_CENTER, number, egui::FontId::monospace(11.), color);
+                let digits = painter.text(at(start), Align2::LEFT_CENTER, number, regular(11.), color);
                 painter.text(at(start + digits.width() + 3.), Align2::LEFT_CENTER, unit, regular(11.), color);
             }
         } else {
@@ -98,7 +98,10 @@ pub fn draw(app: &FigApp, ui: &mut Ui, r: Rect, t: &Tokens) {
         field(r.left(), if zh { "文件" } else { "File" }, size, empty);
     }
     if let Some(n) = data.rss {
-        field(r.right() - 91., "RAM", Some(n), "");
+        if !app.ui.home && app.session.ds().is_ok() {
+            painter.circle_filled(egui::pos2(r.right() - 100., r.center().y), 1.5, t.text_secondary);
+        }
+        field(r.right() - 89., "RAM", Some(n), "");
     }
     drop(data);
     ui.interact(r, id, Sense::hover()).tip(if zh {

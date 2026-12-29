@@ -22,7 +22,9 @@ mod library_main_tests;
 mod props;
 mod variants;
 
-use instance::{detach, make_slot, push_changes, remove_slot, reset_instance, reset_override, reset_slot, restore_main, slot_insert, swap};
+use instance::{
+    clear_slot, detach, make_slot, push_changes, remove_slot, reset_instance, reset_override, reset_slot, restore_main, slot_insert, swap,
+};
 pub(crate) use instance::{swap_at, swap_instance};
 pub use props::check_prop_binding;
 use props::{add_prop, bind_prop, delete_prop, edit_prop, set_props};
@@ -181,6 +183,13 @@ pub fn specs() -> Vec<CommandSpec> {
             reset_slot
         ),
         spec!(
+            "instance.clearSlot",
+            "Clear slot",
+            "{id? (a slot inside an instance, or the instance with `slot`), slot?}  (leaves it empty on purpose; instance.resetSlot brings back the main's default content) → {id, changed}",
+            true,
+            clear_slot
+        ),
+        spec!(
             "component.hideWhenPublishing",
             "Hide when publishing",
             "{ids? (components, sets or layers in them; default the selection), on? (default: toggle, hiding unless all are hidden)}  keeps them out of the library this file publishes, the way a name starting with `.` or `_` does: hiding puts a `.` before the name, showing takes the leading `.` and `_` away → {ids, hidden}",
@@ -274,14 +283,14 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "component.addProperty",
             "Add component property",
-            "{id? (component, set, or a layer inside a component: it gets bound), name, type: boolean|text|instanceSwap|variant|slot, default? (boolean: the bound layer's visibility in the main; without it, the layer's current visibility), layer? (node bound to it; a frame for slots), preferred? (instance swap and slot properties: component or set ids offered first)}",
+            "{id? (component, set, or a layer inside a component: it gets bound), name, type: boolean|text|instanceSwap|variant|slot, default? (boolean: the bound layer's visibility in the main; without it, the layer's current visibility), layer? (node bound to it; a frame for slots, which without one are defined unassigned for `component.bindProperty` to give a frame later), preferred? (instance swap and slot properties: component or set ids offered first)}",
             true,
             add_prop
         ),
         spec!(
             "component.editProperty",
             "Edit component property",
-            "{id? (component or set), name, newName?, default? (variant properties: that variant takes the top-left place; boolean: the main's bound layers show or hide to match), value? + newValue? (rename a variant value), index? (variant properties: move to this place; the variants' names follow), preferred? (instance swap and slot properties: component or set ids offered first), minItems? + maxItems? (slot properties: the fewest and most layers an instance's slot takes; 0 or null = no limit), preferredOnly? (slot properties: only instances of the preferred components go in), showEmpty? (slot properties: instances outline the slot while it is empty), fillItems? (slot properties: layers put in fill it across its auto layout direction)}",
+            "{id? (component or set), name, newName?, default? (variant properties: that variant takes the top-left place; boolean: the main's bound layers show or hide to match), value? + newValue? (rename a variant value), index? (move to this place: a variant property among the variant ones, the variants' names follow; another among the boolean, text, instance swap and slot ones, on every variant), shared? (true: the boolean, text, instance swap or slot property `name`, when a variant property has that name too), preferred? (instance swap and slot properties: component or set ids offered first), minItems? + maxItems? (slot properties: the fewest and most layers an instance's slot takes; 0 or null = no limit), preferredOnly? (slot properties: only instances of the preferred components go in), showEmpty? (slot properties: instances outline the slot while it is empty), fillItems? (slot properties: layers put in fill it across its auto layout direction)}",
             true,
             edit_prop
         ),

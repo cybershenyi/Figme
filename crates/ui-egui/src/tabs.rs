@@ -4,6 +4,7 @@
 
 use egui::{Align2, Color32, CornerRadius, Key, Modifiers, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use figcraft_doc::NodeId;
+use figcraft_engine::DocState;
 use figcraft_engine::tab_groups::{COLORS, MAX_NAME, TabGroups};
 use serde_json::json;
 
@@ -24,8 +25,8 @@ const BAR_ICON: f32 = 20.0;
 /// Size of the new tab and theme buttons that hold their icons.
 const BAR_BUTTON: f32 = 32.0;
 /// The notifications bell's place left of the theme toggle (centre to centre).
-const QUICK_ROOM: f32 = 170.0;
-const BELL_ROOM: f32 = BAR_BUTTON + 2.0;
+const QUICK_ROOM: f32 = 136.0;
+const BELL_ROOM: f32 = 36.0;
 /// Size of a tab's close cross.
 const CLOSE_ICON: f32 = 12.0;
 /// Room kept for a tab's live mark.
@@ -113,8 +114,8 @@ fn drop_position(places: &[(usize, usize, Rect)], from: usize, pointer_x: f32) -
     }
 }
 
-fn ai_button_width(rect: Rect) -> f32 {
-    if cfg!(target_arch = "wasm32") { 0. } else if rect.width() < 980. { 58. } else { 62. }
+fn ai_button_width(_rect: Rect) -> f32 {
+    if cfg!(target_arch = "wasm32") { 0. } else { 66. }
 }
 
 fn ai_prompt(app: &FigApp, cn: bool) -> Option<String> {
@@ -149,21 +150,28 @@ fn copy_for_ai(app: &mut FigApp, ui: &mut Ui, r: Rect, t: &Tokens, cn: bool) {
     let resp = ui.interact(r, ui.scope_id().with("copy-for-ai"), sense).tip(tip);
     crate::a11y::named_button(&resp, label);
     let p = ui.painter();
-    if enabled && (resp.hovered() || resp.has_focus()) {
-        p.rect_filled(r, CornerRadius::same(5), t.hover);
-    }
-    let color = if enabled { t.icon } else { t.icon_secondary.gamma_multiply(0.55) };
-    let width = 50.;
-    let icon = Rect::from_center_size(r.center(), vec2(width, width * 0.3));
+    let hover = resp.hovered() || resp.has_focus();
+    let (fg, bg) = if t.dark {
+        (Color32::from_rgb(81, 225, 177), Color32::from_rgb(23, 61, 53))
+    } else {
+        (Color32::from_rgb(0, 117, 86), Color32::from_rgb(229, 246, 240))
+    };
+    let color = if enabled { fg } else { t.icon_secondary.gamma_multiply(0.55) };
+    let tint = if !enabled { t.hover } else if resp.is_pointer_button_down_on() {
+        bg.lerp_to_gamma(fg, 0.22)
+    } else if hover { bg.lerp_to_gamma(fg, 0.12) } else { bg };
+    p.rect_filled(r.shrink2(vec2(0., 1.)), CornerRadius::same(7), tint);
+    let icon = Rect::from_center_size(pos2(r.left() + 17., r.center().y), Vec2::splat(16.));
+    p.text(pos2(r.left() + 30., r.center().y), Align2::LEFT_CENTER, "MCP", crate::theme::semibold(12.), color);
     let ctx = ui.ctx();
     let cached = ui.data(|data| data.get_temp::<egui::TextureHandle>(egui::Id::unique("figme-mcp-svg")));
     let handle = cached.unwrap_or_else(|| {
         let texture = {
             let tree = resvg::usvg::Tree::from_data(include_bytes!("MCP.svg"), &Default::default()).expect("bundled MCP icon");
-            let mut pixels = resvg::tiny_skia::Pixmap::new(240, 72).unwrap();
+            let mut pixels = resvg::tiny_skia::Pixmap::new(48, 48).unwrap();
             resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(3., 3.), &mut pixels.as_mut());
             let mask = pixels.pixels().iter().map(|px| egui::Color32::from_white_alpha(px.alpha())).collect();
-            egui::ColorImage::new([240, 72], mask)
+            egui::ColorImage::new([48, 48], mask)
         };
         let handle = ctx.load_texture("figme-mcp", texture, Default::default());
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique("figme-mcp-svg"), handle.clone()));
@@ -285,12 +293,12 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
             let lost = live_lost(app, d.uid);
             let dirty = d.is_dirty();
             let logical = tab_rects[slot];
-            let body_r = Rect::from_min_max(logical.min, pos2(logical.max.x - 32.0, logical.max.y));
+            let body_r = Rect::from_min_max(logical.min, pos2(logical.max.x - close_width(d), logical.max.y));
             let close_r = Rect::from_min_max(body_r.right_top(), logical.max);
             // Mirrored, the close button is at the tab's left.
             let (r, body_r, close_r) = (flip(logical), flip(body_r), flip(close_r));
             let resp = ui.interact(body_r, ui.scope_id().with(("tab", d.uid)), Sense::click_and_drag());
-            let cresp = ui.interact(close_r, ui.scope_id().with(("tabclose", d.uid)), Sense::click()).tip(tr("Close tab"));
+            let (close_hovered, closed) = close_button(ui, d, close_r, &resp);
             // Drops are placed among the tabs in their order, read from the strip's start.
             match tab_gesture(ui, &resp, rect, several) {
                 Some(TabGesture::Detach(p)) => detach = Some((i, Some(p))),
@@ -322,7 +330,8 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
                 branch: d.branch_of.is_some(),
                 rects: [r, close_r],
                 width: w,
-                state: [active, resp.hovered(), cresp.hovered(), dirty],
+                state: [active, resp.hovered(), close_hovered, dirty],
+                closable: !d.hosted,
                 live,
                 lost,
                 upload: upload.map(|(_, done)| done),
@@ -332,14 +341,11 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
                 picked,
             };
             paint_tab(ui, &t, &tab);
-            if cresp.clicked() {
+            if closed {
                 close = Some(i);
             }
             if resp.clicked() && close.is_none() && !picked_by_click(app, ui, &mut picks, &pickable, d.uid) {
                 switch = Some(i);
-            }
-            if resp.middle_clicked() {
-                close = Some(i);
             }
             x += w;
             ui.painter().line_segment([pos2(fx(x), rect.min.y + 10.0), pos2(fx(x), rect.max.y - 10.0)], Stroke::new(1.0, t.border));
@@ -451,11 +457,11 @@ fn strip_end(app: &mut FigApp, ui: &mut Ui, t: &Tokens, rect: Rect, x: f32, end_
     // The bell before the theme toggle, on its left (its right when mirrored).
     let fx = |x: f32| crate::widgets::flip_x(rtl, rect, x);
     let bell_at = pos2(fx(fx(theme_r.center().x) - BELL_ROOM), theme_r.center().y);
-    crate::notices::bell(app, ui, t, bell_at, BAR_BUTTON, BAR_ICON);
+    crate::notices::bell(app, ui, t, bell_at, BAR_BUTTON, 16.);
     let right = fx(bell_at.x) - 20.;
     let y = bell_at.y;
-    let lang = flip(Rect::from_min_size(pos2(right - 166., y - 15.), vec2(88., 30.)));
-    let scale = flip(Rect::from_min_size(pos2(right - 76., y - 15.), vec2(76., 30.)));
+    let lang = flip(Rect::from_min_size(pos2(right - 128., y - 15.), vec2(58., 30.)));
+    let scale = flip(Rect::from_min_size(pos2(right - 67., y - 15.), vec2(60., 30.)));
     let cn = crate::i18n::current_code().starts_with("zh");
     let percent = crate::ui_scale::percent(app.ui.ui_scale.zoom);
     let quick = |r: Rect, key: &str, label: &str, tip: &str, language: bool| {
@@ -464,18 +470,12 @@ fn strip_end(app: &mut FigApp, ui: &mut Ui, t: &Tokens, rect: Rect, x: f32, end_
         if resp.hovered() || resp.has_focus() {
             p.rect_filled(r, CornerRadius::same(5), t.hover);
         }
-        let at = pos2(r.left() + 14., y);
-        if language {
-            p.text(at - vec2(3., 2.), Align2::CENTER_CENTER, "文", regular(12.), t.icon);
-            p.text(at + vec2(5., 4.), Align2::CENTER_CENTER, "A", regular(10.), t.icon);
-        } else {
-            icons::paint(p, Rect::from_center_size(at, Vec2::splat(17.)), Icon::Search, t.icon);
-            let c = at - vec2(1.5, 1.5);
-            for v in [vec2(2., 0.), vec2(0., 2.)] {
-                p.line_segment([c - v, c + v], Stroke::new(1., t.icon));
-            }
+        let center = r.center();
+        if !language {
+            let c = center + vec2(20., 0.);
+            p.add(egui::Shape::line(vec![c - vec2(3.5, 2.), c + vec2(0., 1.5), c + vec2(3.5, -2.)], Stroke::new(1.35, t.text_secondary)));
         }
-        p.text(pos2(r.left() + 28., y), Align2::LEFT_CENTER, label, regular(13.), t.icon);
+        p.text(center - vec2(if language { 0. } else { 6. }, 0.), Align2::CENTER_CENTER, label, regular(12.), t.icon);
         crate::a11y::button(&resp, tip);
         resp
     };
@@ -494,14 +494,18 @@ fn strip_end(app: &mut FigApp, ui: &mut Ui, t: &Tokens, rect: Rect, x: f32, end_
         }
     });
     let ai_width = ai_button_width(rect);
-    let stats_end = right - 166. - ai_width;
+    let painter = ui.painter().clone();
+    let divider = |x| painter.vline(fx(x), y - 9.0..=y + 9.0, Stroke::new(1., t.border_strong));
+    divider(right);
+    let stats_end = right - QUICK_ROOM - ai_width;
     if ai_width > 0. {
         let r = flip(Rect::from_min_size(pos2(stats_end, y - 15.), vec2(ai_width, 30.)));
         copy_for_ai(app, ui, r, t, cn);
     }
     let stats_w = crate::usage::width(rect);
-    let stats = flip(Rect::from_min_size(pos2(stats_end - stats_w, y - 15.), vec2((stats_w - 10.).max(0.), 30.)));
+    let stats = flip(Rect::from_min_size(pos2(stats_end - stats_w, y - 15.), vec2((stats_w - 31.).max(0.), 30.)));
     if stats_w > 0. && stats_end - stats_w > x + 40. {
+        divider(stats_end - 16.);
         crate::usage::draw(app, ui, stats, t);
     }
     if app.ui.title_bar != TitleBar::Native {
@@ -1081,7 +1085,7 @@ fn theme_toggle(app: &mut FigApp, ui: &mut Ui, t: &Tokens, theme_r: Rect) -> Rec
     }
     icons::paint(
         ui.painter(),
-        Rect::from_center_size(theme_r.center(), Vec2::splat(BAR_ICON)),
+        Rect::from_center_size(theme_r.center(), Vec2::splat(16.)),
         if app.ui.dark { Icon::Sun } else { Icon::Moon },
         t.icon,
     );
@@ -1241,6 +1245,21 @@ fn tab_label(name: &str, branch_of: Option<&str>, live: Option<bool>) -> String 
     }
 }
 
+/// How wide the close button of `d`'s tab is. A file its page keeps has none.
+fn close_width(d: &DocState) -> f32 {
+    if d.hosted { 0.0 } else { 32.0 }
+}
+
+/// The close button of `d`'s tab in `r`: whether it is hovered, and whether the tab was closed with
+/// it or by a middle click on the tab itself, `body`.
+fn close_button(ui: &Ui, d: &DocState, r: Rect, body: &egui::Response) -> (bool, bool) {
+    if d.hosted {
+        return (false, false);
+    }
+    let button = ui.interact(r, ui.scope_id().with(("tabclose", d.uid)), Sense::click()).tip(tr("Close tab"));
+    (button.hovered(), button.clicked() || body.middle_clicked())
+}
+
 /// What to draw for one document tab.
 struct TabPaint<'a> {
     name: &'a str,
@@ -1251,6 +1270,7 @@ struct TabPaint<'a> {
     width: f32,
     /// [active, body hovered, close hovered, unsaved changes].
     state: [bool; 4],
+    closable: bool,
     /// In a live session: whether others get in.
     live: Option<bool>,
     /// Disconnected from its live session.
@@ -1276,6 +1296,7 @@ fn paint_tab(ui: &Ui, t: &Tokens, tab: &TabPaint) {
         rects: [r, close_r],
         width: w,
         state: [active, hovered, close_hovered, dirty],
+        closable,
         live,
         lost,
         upload,
@@ -1344,7 +1365,7 @@ fn paint_tab(ui: &Ui, t: &Tokens, tab: &TabPaint) {
     }
     let cr = Rect::from_center_size(close_r.center() + vec2(paint_r.min.x - r.min.x, 0.0), Vec2::splat(20.0));
     // The close target never overlaps the draggable body, including on inactive tabs.
-    if hovered || close_hovered || active {
+    if closable && (hovered || close_hovered || active) {
         if close_hovered {
             painter.rect_filled(cr, CornerRadius::same(4), t.pressed.linear_multiply(progress));
         }

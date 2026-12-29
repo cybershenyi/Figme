@@ -180,18 +180,27 @@ fn settles_click(history: bool, id: &str) -> bool {
     !QUERIES.contains(&id) && (history || ["file.", "version.", "vector.edit."].iter().any(|p| id.starts_with(p)))
 }
 
+/// `path` with its links resolved while it still leads to the file the document was read from or
+/// saved to (`on_disk`, by file identity), else `None`: such an event reaches no confined agent, as
+/// a link changed since the load could point the path into a folder the document didn't come from.
+fn located(path: &str, on_disk: Option<&crate::library::Stamp>) -> Option<std::path::PathBuf> {
+    let resolved = crate::file_access::resolved(path).ok()?;
+    let now = crate::library::stat(resolved.to_str()?).ok()?;
+    (now.identity.is_some() && now.identity == on_disk?.identity).then_some(resolved)
+}
+
 impl Session {
     /// Append a live event with the active document's identity (nothing without one). Inside a
     /// [`Session::grouped`] call the event is buffered and committed only when the group succeeds.
     fn record_event(&mut self, kind: &str, data: Value) {
-        let (document, path) = match self.ds() {
-            Ok(d) => (d.doc.name.clone(), d.path.clone()),
-            Err(_) => (String::new(), None),
+        let (document, path, located) = match self.ds() {
+            Ok(d) => (d.doc.name.clone(), d.path.clone(), d.path.as_deref().and_then(|p| located(p, d.on_disk.as_ref()))),
+            Err(_) => (String::new(), None, None),
         };
         if self.group_depth > 0 {
-            self.pending_events.push((kind.to_string(), document, path, data));
+            self.pending_events.push((kind.to_string(), document, path, located, data));
         } else {
-            self.events.push(kind, &document, path.as_deref(), data);
+            self.events.push_located(kind, &document, path.as_deref(), located, data);
         }
     }
 
@@ -204,8 +213,8 @@ impl Session {
     /// Commit events buffered by a successful group.
     pub(super) fn flush_pending_events(&mut self) {
         let pending = std::mem::take(&mut self.pending_events);
-        for (kind, document, path, data) in pending {
-            self.events.push(&kind, &document, path.as_deref(), data);
+        for (kind, document, path, located, data) in pending {
+            self.events.push_located(&kind, &document, path.as_deref(), located, data);
         }
     }
 
@@ -289,6 +298,7 @@ impl Session {
     fn execute_one(&mut self, id: &str, params: &Value) -> Result<Value> {
         let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
         crate::cmd::refuse_unknown_params(id, params)?;
+        crate::params::refuse_guessed_refs(id, params)?;
         // Polling for panel changes must not commit a gesture or dismiss a temporary preview.
         if id == "plugin.event" && params["changes"] == true && self.ds().is_ok_and(crate::plugins::defer_panel_events) {
             return Ok(Value::Null);
@@ -607,7 +617,7 @@ impl Session {
             // A text style goes on the chars the command styled. Styling chars is no edit of the
             // layer: it stays in its variant, whatever it did to the layer's paragraphs.
             Some("textStyle") => {
-                let targets = crate::cmd::styles::text_targets(id, self, &params).unwrap_or_default();
+                let targets = crate::cmd::styles::text_targets(id, self, &params, bdoc).unwrap_or_default();
                 if targets.iter().any(|(_, range)| range.is_some()) {
                     return Ok(());
                 }
@@ -662,12 +672,17 @@ impl Session {
     /// auto layout…).
     fn normalize_edit(&mut self, spec: &CommandSpec, before: &Option<(Arc<Document>, Vec<NodeId>, NodeId, u64)>, result: &mut Value) {
         let Some((bdoc, _, _, uid)) = before else { return };
-        let deletes = spec.id == "edit.delete" || (spec.id == "edit.repeat" && self.last_command.as_ref().is_some_and(|(id, _)| id == "edit.delete"));
+        let effective = match (&self.last_command, spec.id) {
+            (Some((last, _)), "edit.repeat") => last.as_str(),
+            _ => spec.id,
+        };
+        let deletes = effective == "edit.delete";
         let Some(ds) = self.docs.iter_mut().find(|d| d.uid == *uid) else { return };
-        // Saving may adopt the chosen filename as the document title, and exiting a version
-        // preview only restores the already-normalised document; normalising either again would
-        // detach it from the saved baseline.
-        if !Arc::ptr_eq(&ds.doc, bdoc) && !matches!(spec.id, "file.save" | "file.saveAs" | "version.exitPreview") {
+        // Saving may adopt the chosen filename as the document title, and version/history
+        // reinstatements (plus `command.batch`, whose steps were already normalised) put back an
+        // already-normalised document; normalising again would diff the restored state against the
+        // replaced document or detach a saved baseline.
+        if !Arc::ptr_eq(&ds.doc, bdoc) && !REINSTATES.contains(&effective) && !matches!(effective, "file.save" | "file.saveAs") {
             normalize(ds.doc_mut(), bdoc);
             if deletes {
                 cmd::edit::report_orphaned_instances(result, bdoc, &ds.doc);
@@ -690,15 +705,28 @@ impl Session {
             return;
         };
         let Some(ds) = self.docs.iter_mut().find(|d| d.uid == uid) else { return };
-        let edit = !Arc::ptr_eq(&ds.doc, &bdoc) && ds.interaction.is_none();
+        if !Arc::ptr_eq(&ds.doc, &bdoc) || ds.page != bpage {
+            ds.note_source_change();
+        }
         ds.clean_selection();
+        // A command that left the text being edited (deleted it, went to another page): the typing
+        // is a step of its own before this one. A group ends it once, at its end.
+        let ended = if self.group_depth == 0 { self.end_left_text_session(uid, &bdoc, bpage) } else { None };
+        let bdoc = ended.unwrap_or(bdoc);
+        // An agent's edit while the text goes on being typed is a step of its own beside it.
+        let beside = spec.history && self.agent.is_some() && self.exec_depth == 1 && self.group_depth == 0 && !spec.id.starts_with("text.edit.");
+        let Some(ds) = self.docs.iter_mut().find(|d| d.uid == uid) else { return };
+        let edit = !Arc::ptr_eq(&ds.doc, &bdoc) && ds.interaction.is_none();
         ds.revision += 1;
-        // A table cell picked with a click lasts only while the selection stays put.
+        // Some commands assign layers directly instead of calling set_selection.
         if ds.selection != bsel {
-            self.tool.table_cell = None;
+            ds.note_layer_selection_change();
+            self.tool.table_pick = Default::default();
         }
         if edit {
             self.record(uid, spec.history.then_some(spec.label), bdoc, bsel, bpage);
+        } else if beside {
+            self.record_beside_typing(uid, Some(spec.label), &bdoc, bpage);
         }
     }
 

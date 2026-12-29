@@ -25,7 +25,7 @@ use figcraft_engine::library;
 use serde_json::{Value, json};
 
 use crate::FigApp;
-use crate::i18n::{tr, tr_noop, trn};
+use crate::i18n::{tr, tr_noop, trf, trn};
 use crate::icons::{self, Icon};
 use crate::list_drag::ListDrag;
 use crate::right::{menu_item, menu_popup, row, row_rect};
@@ -135,6 +135,18 @@ pub(crate) fn docs_link(app: &mut FigApp, ui: &mut Ui, url: &str) {
     });
 }
 
+/// Read-only documentation for the instance panel and Inspect.
+pub(crate) fn localized_component_docs(doc: &Document, id: NodeId) -> (String, String) {
+    use figcraft_engine::components::{NoteSource, component_docs_with_labels};
+    component_docs_with_labels(doc, id, |source, name, note| {
+        let args: &[(&str, &dyn std::fmt::Display)] = &[("name", &name), ("note", &note)];
+        match source {
+            NoteSource::Set => trf("Set {name}: {note}", args),
+            NoteSource::Variant => trf("Variant {name}: {note}", args),
+        }
+    })
+}
+
 /// A component's description and documentation link (from
 /// [`figcraft_engine::components::component_docs`]), read-only.
 pub(crate) fn docs_ui(app: &mut FigApp, ui: &mut Ui, description: &str, url: &str) {
@@ -228,7 +240,7 @@ fn slot_section(app: &mut FigApp, ui: &mut Ui, doc: &Document, slot: NodeId, nam
 /// The fill menu of slot `slot` inside an instance: its preferred components first, then (unless
 /// it takes `only_preferred` ones) every local component of `comps` and the published components
 /// of enabled libraries, under a search field as in the swap menus; then, in place while those
-/// scroll, select the slot and reset it to the main's default content.
+/// scroll, select the slot, clear it and reset it to the main's default content.
 fn slot_fill(
     app: &mut FigApp,
     ui: &mut Ui,
@@ -240,8 +252,9 @@ fn slot_fill(
     w: f32,
 ) {
     let edited = slot_edited(doc, slot);
-    let label = match (edited, doc.node(slot).map_or(0, |n| n.children.len())) {
-        (false, 0) => tr("Empty").to_string(),
+    let count = doc.node(slot).map_or(0, |n| n.children.len());
+    let label = match (edited, count) {
+        (_, 0) => tr("Empty").to_string(),
         (false, _) => tr("Default content").to_string(),
         (true, k) => trn("{n} layers", k, &[]),
     };
@@ -262,6 +275,10 @@ fn slot_fill(
     let footer = |ui: &mut Ui| {
         if menu_item(ui, tr("Select slot"), "") {
             cmd = Some(("select.set", json!({"ids": [slot.0]})));
+            ui.close();
+        }
+        if count > 0 && menu_item(ui, tr("Clear slot"), "") {
+            cmd = Some(("instance.clearSlot", json!({"id": slot.0})));
             ui.close();
         }
         if edited && menu_item(ui, tr("Reset slot"), "") {
@@ -445,11 +462,13 @@ fn properties_ui(app: &mut FigApp, ui: &mut Ui, doc: &Document, owner: NodeId) {
     let plus = header_with_plus(ui, tr("Properties"), tr("Create component property"));
     menu_popup(&plus).width(180.0).show(|ui| {
         let swap_default = comps.iter().map(|(c, _)| *c).find(|c| *c != owner && first != Some(*c));
-        let items: [(&str, &str, Value); 4] = [
+        let items: [(&str, &str, Value); 5] = [
             (tr("Boolean"), "boolean", json!(true)),
             (if is_set { tr("Variant") } else { tr("Variant (creates a component set)") }, "variant", json!("Default")),
             (tr("Text"), "text", json!("Text")),
             (tr("Instance swap"), "instanceSwap", swap_default.map(|c| json!(c.0)).unwrap_or(Value::Null)),
+            // Unassigned: a frame's Slot row picks it later.
+            (tr("Slot"), "slot", Value::Null),
         ];
         for (label, ty, default) in items {
             if ty == "instanceSwap" && default.is_null() {
@@ -470,7 +489,7 @@ fn properties_ui(app: &mut FigApp, ui: &mut Ui, doc: &Document, owner: NodeId) {
     }
     // Variant properties, one row each: the name (renamed in place), the values, a button that
     // opens Edit property (the default and the values) and delete. Dragged by their left margin to
-    // reorder them (only among themselves: the shared ones keep the engine's order).
+    // reorder them among themselves.
     let mut drag = ListDrag::in_order(ui, ("variant_props", owner));
     for (i, (k, vals)) in variants.iter().enumerate() {
         let header = row_rect(ui, 32.0, |ui| {
@@ -514,17 +533,26 @@ fn properties_ui(app: &mut FigApp, ui: &mut Ui, doc: &Document, owner: NodeId) {
     {
         app.run("component.editProperty", json!({"id": owner, "name": k, "index": to}));
     }
-    // Shared properties.
-    for (k, d) in &defs {
-        if matches!(d, PropDef::Variant { .. }) {
-            continue;
-        }
-        row(ui, 32.0, |ui| {
+    // Shared properties, dragged by their left margin as the variant ones are, among themselves;
+    // Alt+Up / Alt+Down on a focused name move it one place. `shared` keeps a variant property of
+    // the same name from moving instead.
+    let shared: Vec<&(String, PropDef)> = defs.iter().filter(|(_, d)| !matches!(d, PropDef::Variant { .. })).collect();
+    let mut drag = ListDrag::in_order(ui, ("shared_props", owner));
+    let mut moved = None;
+    for (i, (k, d)) in shared.iter().copied().enumerate() {
+        let header = row_rect(ui, 32.0, |ui| {
             let (ir, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
             icons::paint(ui.painter(), ir, type_icon(d), COMPONENT);
             let name_w = name_width(ui, SHARED_W + BUTTON + widgets::GUTTER, 96.0);
-            if let Some(nn) = widgets::text_field(ui, Id::unique(("prop_name", owner, k.as_str())), k, name_w, tr("Name")) {
+            let name_id = Id::unique(("prop_name", owner, k.as_str()));
+            if let Some(nn) = widgets::text_field(ui, name_id, k, name_w, tr("Name")) {
                 rename_property(app, owner, k, &nn);
+            }
+            if ui.memory(|m| m.has_focus(name_id.with("click")))
+                && let Some(down) = crate::variables_panel::take_step(ui)
+                && let Some(to) = if down { Some(i + 1).filter(|t| *t < shared.len()) } else { i.checked_sub(1) }
+            {
+                moved = Some((i, to));
             }
             match d {
                 PropDef::Boolean { default } => {
@@ -558,6 +586,12 @@ fn properties_ui(app: &mut FigApp, ui: &mut Ui, doc: &Document, owner: NodeId) {
                 edit_button(app, ui, owner, k);
             });
         });
+        drag.row(ui, i, header, header, || k.clone());
+    }
+    if let Some((from, to)) = drag.finish(ui).or(moved)
+        && let Some((k, _)) = shared.get(from)
+    {
+        app.run("component.editProperty", json!({"id": owner, "name": k, "index": to, "shared": true}));
     }
     // A lone main component too: Add variant makes it a set of itself and the new variant.
     if can_add_variant(doc, owner) {
@@ -1146,8 +1180,9 @@ fn instance_ui(app: &mut FigApp, ui: &mut Ui, doc: &Document, n: &Node) {
             app.run("component.goToMain", json!({"id": id}));
         }
     });
-    // The main component's description and documentation link (the set's when the variant has none).
-    let (description, url) = figcraft_engine::components::component_docs(doc, id);
+    // The main component's description and documentation link: a variant's set's and own
+    // descriptions together, each labelled; its set's link when it has none.
+    let (description, url) = localized_component_docs(doc, id);
     if !(description.is_empty() && url.is_empty()) {
         docs_ui(app, ui, &description, &url);
     }
@@ -1373,7 +1408,7 @@ pub(crate) fn swap_dropdown(
 }
 
 /// A component menu's groups: a heading (or none) and its components (id, name).
-type CompGroups<'a, T> = Vec<(Option<&'a str>, Vec<(T, &'a str)>)>;
+pub(crate) type CompGroups<'a, T> = Vec<(Option<&'a str>, Vec<(T, &'a str)>)>;
 
 /// A component a swap or slot menu offers: a local one, or one of an enabled library (its id
 /// and the component's id there).
@@ -1459,7 +1494,7 @@ fn component_menu<'a, T: Copy>(
 /// [`component_menu`], with `footer` (rows such as commands) under the list, in place while the
 /// list scrolls. With `keep_open` picking a component (by click or Enter) leaves the menu open, so
 /// that several can be ticked in a row.
-fn component_menu_with<'a, T: Copy>(
+pub(crate) fn component_menu_with<'a, T: Copy>(
     ui: &Ui,
     field: &egui::Response,
     width: f32,

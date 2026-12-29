@@ -15,10 +15,13 @@ mod common;
 mod compare_design;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod create_warnings;
+mod cross_page;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod export_assets;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod export_hidden_roots;
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod export_pdf_quality;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod export_profile;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -37,6 +40,7 @@ mod mermaid_board;
 mod overlay_anchor;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod protocol;
+mod save_late;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod screenshot_hidden_fill;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
