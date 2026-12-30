@@ -107,8 +107,19 @@ pub fn invoke(app: &mut FigApp, id: &str) {
         return;
     }
     match id {
+        "figme.quickPng" => crate::panels::export_panel::quick_png(app),
+        "figme.pdf" | "figme.ai" | "figme.vectorcraft" => crate::panels::export_panel::frame_shortcut(app,&id[6..]),
+        "figme.copyMcp" | "figme.selectionMcp" => { crate::tabs::copy_mcp(app,id=="figme.selectionMcp"); }
+        "figme.horizontal" | "figme.vertical" => {
+            let mut params = json!({"vertical":id=="figme.vertical"});
+            if let Some(frame) = crate::canvas::guides::selected_frame(app) { params["frame"] = json!(frame); }
+            app.run("guide.clear",params);
+        }
+        "figme.smooth" => { app.run("vector.edit.tool",json!({"tool":"smooth"})); }
+        "image.vectorize" => crate::vectorize::open(app),
         "text.fillRows" => crate::personal::open(app, true),
         "object.deform" => crate::personal::open(app, false),
+        "image.removeBackground" => crate::plain_background::open(app),
         _ if id.starts_with("personal.recent.") => {
             let key = id.trim_start_matches("personal.recent.");
             let p = if key == "clear" {
@@ -120,9 +131,7 @@ pub fn invoke(app: &mut FigApp, id: &str) {
             } else {
                 return;
             };
-            if app.run_user("file.openRecent", p).is_some_and(|r| r.get("index").is_some()) {
-                app.ui.home = false;
-            }
+            crate::pending_open::open_document(app, p, true);
         }
         // Edit ▸ Delete (and the Delete binding) with an interaction open in the Prototype tab
         // removes that interaction, not the layer (#767).
@@ -714,9 +723,7 @@ fn recent_menu(app: &mut FigApp, ui: &mut Ui, prefix: &str, key: &str, label: &s
     });
     let Some(params) = picked else { return false };
     // Through the user path, so an import report shows; `file.openRecent` also drops a file that is gone.
-    if app.run_user("file.openRecent", params).is_some_and(|r| r.get("index").is_some()) {
-        app.ui.home = false;
-    }
+    crate::pending_open::open_document(app, params, true);
     true
 }
 
@@ -849,6 +856,31 @@ pub fn popups(app: &mut FigApp, ctx: &egui::Context) {
         let mut close = false;
         let area = egui::Area::new(ctx_menu_id()).fixed_pos(pos).order(egui::Order::Foreground).constrain(true).show(ctx, |ui| {
             menu_frame(ui, &t, At { root: ctx_menu_id(), path: String::new() }, false, |ui| {
+                if ids.is_empty() && let Some(vertical) = crate::canvas::guides::ruler_axis(app, pos) {
+                    let frame = crate::canvas::guides::selected_frame(app);
+                    let cn = i18n::current_code().starts_with("zh");
+                    let scope = match (cn, frame.is_some()) {
+                        (true, true) => "当前画板", (true, false) => "当前页面",
+                        (false, true) => "Frame", (false, false) => "Page",
+                    };
+                    let axes = if cn { ["清除水平参考线", "清除垂直参考线"] } else { ["Clear horizontal guides", "Clear vertical guides"] };
+                    for axis in [vertical, !vertical] {
+                        let enabled = app.session.ds().is_ok_and(|ds| ds.doc.node(frame.unwrap_or(ds.page))
+                            .is_some_and(|n| n.guides().iter().any(|g| g.vertical == axis)));
+                        let name = format!("{scope} · {}", axes[usize::from(axis)]);
+                        if item(ui, &name, "", enabled, false, &t) && enabled {
+                            let mut params = json!({"vertical":axis});
+                            if let Some(id) = frame { params["frame"] = json!(id); }
+                            app.run("guide.clear", params);
+                            close = true;
+                        }
+                    }
+                    if item(ui, if cn { "隐藏标尺" } else { "Hide rulers" }, "", true, false, &t) {
+                        app.run("view.rulers", json!({"on":false}));
+                        close = true;
+                    }
+                    return;
+                }
                 if select_layer_menu(app, ui, pos, &t) {
                     close = true;
                 }
@@ -1001,6 +1033,8 @@ pub fn popups(app: &mut FigApp, ctx: &egui::Context) {
                     entries.insert(at + 1, (label, "component.combineVariants"));
                 }
                 if images && let Some(at) = entries.iter().position(|e| e.1 == "object.mask") {
+                    entries.insert(at + 1, (tr("Remove solid background…"), "image.removeBackground"));
+                    entries.insert(at + 2, (tr("Remove white fringe"), "image.removeWhiteFringe"));
                     if crop && available("image.editInPhotoCraft") {
                         entries.insert(at + 1, (tr("Edit in PhotoCraft"), "image.editInPhotoCraft"));
                     }

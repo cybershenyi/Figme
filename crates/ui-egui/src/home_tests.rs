@@ -1094,3 +1094,17 @@ fn a_discarded_pass_does_not_reopen_a_second_tab_on_the_home_screen() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(opened, 0, "the missing file is reported; the one closed before it waits for the next press");
 }
+
+#[test]
+fn complex_opens_show_a_card_and_do_not_reorder_the_next_file() {
+    let mut u = first_run();
+    crate::pending_open::open_document(&mut u.app, json!({"path": "/example/many-pages.PDF"}), true);
+    crate::pending_open::open_document(&mut u.app, json!({"path": "/example/next.svg"}), false);
+    assert_eq!(u.app.ui.pending_opens.len(), 2);
+    assert_eq!(u.app.ui.pending_opens[0].command, "file.openRecent");
+    assert_eq!(u.app.ui.pending_opens[0].label, "many-pages.PDF");
+    assert_eq!(u.app.ui.pending_opens[1].command, "file.open");
+    u.frame(vec![]);
+    assert!(u.app.session.docs.is_empty());
+    assert!(u.app.ui.last_error.is_none());
+}

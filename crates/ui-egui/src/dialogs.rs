@@ -22,7 +22,7 @@ mod watchface_export;
 #[cfg(not(target_arch = "wasm32"))]
 mod watchface_setup;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use watchface_export::{WatchfaceExportState, poll as poll_watchface};
+pub(crate) use watchface_export::{WatchfaceExportState, begin as begin_watchface, poll as poll_watchface};
 mod find;
 mod menu_input;
 
@@ -51,7 +51,7 @@ pub mod updates_ui;
 pub mod variables_panel;
 pub mod version_compare;
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = match option_env!("FIGME_BETA_VERSION") { Some(v) => v, None => env!("CARGO_PKG_VERSION") };
 
 /// Where a report goes.
 const ISSUES: &str = "https://github.com/storytold/figcraft/issues";
@@ -241,6 +241,8 @@ pub fn keys(app: &mut FigApp, ctx: &Context) {
     if u.menu_input.take().is_some()
         || u.color_profile.take().is_some()
         || u.find.take().is_some()
+        || u.vectorize.take().is_some()
+        || u.plain_background.take().is_some()
         || u.batch_rename.take().is_some()
         || u.import_report.take().is_some()
         || u.missing_fonts.take().is_some()
@@ -267,6 +269,8 @@ pub(crate) fn open(u: &crate::UiState) -> bool {
     u.color_profile.is_some()
         || u.menu_input.is_some()
         || u.find.is_some()
+        || u.vectorize.is_some()
+        || u.plain_background.is_some()
         || u.batch_rename.is_some()
         || u.import_report.is_some()
         || !u.fig_import_retries.is_empty()
@@ -335,6 +339,8 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
     agent_settings(app, ctx);
     crate::shortcuts_panel::show(app, ctx);
     find_dialog(app, ctx);crate::personal::show(app,ctx);
+    crate::plain_background::show(app, ctx);
+    crate::vectorize::show(app, ctx);
     batch_rename_dialog(app, ctx);
     menu_input_dialog(app, ctx);
     crate::variables_panel::show(app, ctx);
@@ -828,27 +834,66 @@ mod find_window_tests {
     }
 }
 
+fn changelog_entries(ui: &mut egui::Ui, t: &Tokens, lines: &str) {
+    for line in lines.lines() {
+        if let Some(section) = line.strip_prefix("### ") {
+            ui.add_space(13.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (marker, _) = ui.allocate_exact_size(vec2(3.0, 14.0), Sense::hover());
+                ui.painter().rect_filled(marker, CornerRadius::same(2), t.accent);
+                ui.label(RichText::new(section).font(semibold(15.0)).color(t.text));
+            });
+            ui.add_space(2.0);
+        } else if let Some((topic, detail)) = line.strip_prefix("- **").and_then(|s| s.split_once("**")) {
+            ui.add_space(5.0);
+            let mut row = egui::text::LayoutJob::default();
+            row.append(topic, 0.0, egui::TextFormat { font_id: semibold(13.0), color: t.text, ..Default::default() });
+            row.append(detail.trim(), 8.0, egui::TextFormat { font_id: regular(12.5), color: t.text_secondary, ..Default::default() });
+            ui.add(egui::Label::new(row).wrap());
+        }
+    }
+}
+
 fn show_changelog(ctx: &Context, open: &mut bool) {
     let zh = crate::i18n::current_code().starts_with("zh");
-    let title = if zh { "What’s New · 更新日志" } else { "What’s New · Figme" };
-    floating(title, ctx).default_width(440.0).open(open).show(ctx, |ui| {
-        ui.hyperlink_to(if zh { "在 GitHub 查看所有版本 ↗" } else { "All releases on GitHub ↗" },
-            "https://github.com/cybershenyi/Figme/releases");
-        ui.separator();
-        egui::ScrollArea::vertical().max_height((ctx.content_rect().height() * 0.60).min(480.0)).show(ui, |ui| {
-            for line in include_str!("../../../CHANGELOG.md").lines() {
-                if let Some(version) = line.strip_prefix("## ") {
-                    ui.add_space(8.0);
-                    ui.heading(version);
-                } else if let Some(section) = line.strip_prefix("### ") {
-                    ui.add_space(8.0);
-                    ui.strong(section);
-                } else if let Some((topic, detail)) = line.strip_prefix("- **").and_then(|s| s.split_once("**")) {
-                    ui.add_space(6.0);
-                    ui.strong(topic);
-                    ui.label(detail.trim());
+    let title = if zh { "更新日志" } else { "What’s New" };
+    let t = Tokens::get(ctx);
+    let screen = ctx.content_rect();
+    let width = (screen.width() - 2.0 * DIALOG_MARGIN as f32 - 32.0).max(120.0);
+    let height = max_body_height(screen);
+    floating(title, ctx)
+        .id(egui::Id::unique("figme_release_reader"))
+        .resizable(true)
+        .min_size(vec2(width.min(400.0), height.min(320.0)))
+        .max_size(vec2(width, height))
+        .default_size(vec2(width.min(640.0), height.min(900.0)))
+        .open(open)
+        .show(ctx, |ui| {
+            let mut releases = include_str!("../../../CHANGELOG.md").split("\n## ").skip(1);
+            let Some((version, body)) = releases.next().and_then(|s| s.split_once('\n')) else { return };
+            egui::Frame::new().fill(t.field).corner_radius(9).inner_margin(14).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(RichText::new(version).font(semibold(18.0)).color(t.text));
+                ui.add_space(4.0);
+                ui.hyperlink_to(if zh { "在 GitHub 查看所有版本 ↗" } else { "All releases on GitHub ↗" },
+                    "https://github.com/cybershenyi/Figme/releases");
+            });
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_width((ui.available_width() - 10.0).max(1.0));
+                changelog_entries(ui, &t, body);
+                ui.add_space(18.0);
+                ui.separator();
+                ui.add_space(10.0);
+                ui.label(RichText::new(if zh { "历史版本" } else { "Previous releases" }).font(semibold(15.0)).color(t.text));
+                for release in releases {
+                    if let Some((name, notes)) = release.split_once('\n') {
+                        ui.add_space(4.0);
+                        egui::CollapsingHeader::new(RichText::new(name).font(semibold(13.0)).color(t.text))
+                            .show(ui, |ui| changelog_entries(ui, &t, notes));
+                    }
                 }
-            }
+                ui.add_space(8.0);
+            });
         });
-    });
 }

@@ -251,12 +251,30 @@ fn apply_variable_item(ui: &mut Ui, ids: &[NodeId], field: &str, anchor: &egui::
 fn family_row(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId], family: Option<&str>, editing: bool, apply_style: &dyn Fn(&mut FigApp, &str, Value)) {
     let range = crate::typography::formatting_range(app, ui);
     let w = ui.available_width();
-    let resp = font_dropdown(app, ui, ids, "fontFamily", family.map(crate::font_links::display_name), w, editing);
+    let shown = family.map(|f| crate::font_links::document_label(app.session.doc().ok(), f).into_owned());
+    let resp = font_dropdown(app, ui, ids, "fontFamily", shown.as_deref(), w, editing);
+    let embedded = family.is_some_and(|f| f.starts_with("PDF-"));
+    let mut replace = None;
     let offer = app.services.can_ask_for_local_fonts();
     let mut ask = false;
     let before_search = |ui: &mut Ui| {
         if !editing && apply_variable_item(ui, ids, "fontFamily", &resp) {
             return true;
+        }
+        if embedded {
+            let zh = crate::i18n::current_code().starts_with("zh");
+            let label = if zh { "替换为本机宋体（SimSun）" } else { "Replace with local SimSun" };
+            let local = ["SimSun", "宋体"].into_iter().find(|name| figcraft_text::fontdb::has_family(name));
+            if let Some(local) = local {
+                if menu_item(ui, label, "") {
+                    replace = Some(local.to_owned());
+                    ui.close();
+                    return true;
+                }
+            } else {
+                ui.add_enabled(false, egui::Label::new(if zh { "未安装 SimSun" } else { "SimSun not installed" }));
+            }
+            ui.separator();
         }
         ask = offer && local_fonts_item(ui);
         ask
@@ -270,14 +288,13 @@ fn family_row(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId], family: Option<&str
     if ask {
         app.services.ask_for_local_fonts();
     }
-    let Some(pick) = pick else { return };
-    if let Some(f) = pick.picked {
+    if let Some(f) = replace.or_else(|| pick.as_ref().and_then(|p| p.picked.clone())) {
         remember_family(ui.ctx(), &f);
         app.session.prefs.recent_fonts = ui.ctx().data_mut(|d| d.get_persisted(Id::unique("figcraft_recent_fonts"))).unwrap_or_default();
         app.save_prefs();
         apply_style(app, "fontFamily", json!(f));
         crate::missing_fonts::fetch(app, &f);
-    } else if let Some(h) = pick.hovered.or(pick.highlighted) {
+    } else if let Some(h) = pick.and_then(|p| p.hovered.or(p.highlighted)) {
         // The canvas shows the hovered family (or the one the arrow keys are on); closing without
         // picking ends the preview.
         app.preview_text(ui.ctx(), "text.style", text_style_params(ids, range, json!({"fontFamily": h})));

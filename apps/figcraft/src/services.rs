@@ -355,7 +355,8 @@ fn photocraft_command(file: &Path) -> Option<std::process::Command> {
         #[cfg(target_os = "macos")]
         None => {
             let home = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Applications"));
-            let app = [Some(PathBuf::from("/Applications")), home].into_iter().flatten().map(|d| d.join("PhotoCraft.app")).find(|a| a.is_dir())?;
+            let dirs=[Some(PathBuf::from("/Applications")),home];
+            let app=["PhotoCraft Station.app","PhotoCraft.app"].into_iter().find_map(|name|dirs.iter().flatten().map(|d|d.join(name)).find(|a|a.is_dir()))?;
             let mut c = std::process::Command::new("open");
             c.arg("-a").arg(app).arg(file);
             return Some(c);

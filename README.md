@@ -2,6 +2,21 @@
 
 Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌面设计工具，优化了界面、PDF 导入导出、画板编辑等多处细节，提升了对中文 PDF 的兼容性。我还加入了 AI 位图编辑、选区修复和类似 Photoshop 的动作录制与回放功能。
 
+## 0.21.20 · PDF 字体识别与矢量编辑
+
+- **PDF 兼容性**　提升部分金融类 PDF 的文字和细线显示效果，支持查看嵌入字体名称、保留原字形或替换为本机宋体。
+- **图像与矢量**　支持矢量化预览、平滑笔刷、移除纯色背景和清理透明图片白边。
+- **工作区**　拾色器同时显示原生 Hex 和 HSB，欢迎页文件拖到侧栏任意位置即可收藏。
+
+### 上游 FigCraft
+
+- **准备画板**　在同一页面创建两个可见、未缩放的 466 × 466 顶层画板，每个画板直接放置一个可见的时间文本，例如 `10:08`。
+- **导出资源**　同时选中两个画板，在右侧「导出画板」点击「表盘资源 ZIP（HWHD09）」。指定 ACTIVE 亮屏画板，另一个用于 AOD 息屏。点击「建议数字区域」，核对并应用后生成、保存 ZIP。沿用 [FigCraft 表盘导出](https://github.com/storytold/figcraft/pull/4148) 和[数字区域建议](https://github.com/storytold/figcraft/pull/4294)，资源 ZIP 不能作为 HWT 直接安装。
+
+### 开源致谢与功能参考
+
+- **功能参考**　基于 [storytold/FigCraft](https://github.com/storytold/figcraft)，感谢 [TDesign007](https://github.com/TDesign007/figcraft) 的标尺交互、[Kligma](https://github.com/klima-open-source/figcraft) 的抠图与选区摘要、[Designer Build](https://github.com/ransleygonsalves-beep/figcraft) 的矢量化与平滑笔刷、[Reissbrett](https://github.com/glennski/reissbrett) 的 MCP 数据精简思路。完整变化见[更新日志](CHANGELOG.md)。
+
 ## 0.21.17 · 顶栏与导出优化、同步上游更新
 
 ### Figme 更新

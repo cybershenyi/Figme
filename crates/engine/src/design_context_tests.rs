@@ -449,3 +449,54 @@ fn stated_screen_sizes_come_with_the_context() {
     assert_eq!(marked["responsive"]["rules"][0]["text"], "Sidebar becomes a drawer below 768 px");
     assert!(!says(&marked), "{marked}");
 }
+
+#[test]
+fn paged_context_reaches_every_frame_even_when_the_node_budget_wins() {
+    let mut s = session();
+    let ids: Vec<_> = (0..307).map(|_| node(&mut s, json!({"type": "frame", "width": 12, "height": 8}))).collect();
+    let mut offset = 0;
+    while offset < ids.len() {
+        let v = context(&mut s, json!({"scope": "page", "offset": offset, "limit": 100, "maxNodes": 47, "compact": true}));
+        let end = (offset + 47).min(ids.len());
+        assert_eq!(v["target"]["ids"], json!(&ids[offset..end]));
+        assert_eq!(v["target"]["total"], ids.len());
+        assert_eq!(v["target"]["nextOffset"].as_u64(), (end < ids.len()).then_some(end as u64));
+        offset = end;
+    }
+    assert!(s.execute("inspect.designContext", &json!({"limit": 0})).is_err());
+    assert!(s.execute("inspect.designContext", &json!({"offset": 2.3})).is_err());
+}
+
+#[test]
+fn child_continuations_resume_at_the_first_unread_sibling() {
+    let mut s = session();
+    let (frame, title, line) = card(&mut s);
+    let first = context(&mut s, json!({"ids": [frame], "maxNodes": 2}));
+    assert_eq!(only(&first)["children"][0]["id"], title);
+    let rest = context(&mut s, json!({"childrenOf": frame, "offset": only(&first)["childrenOffset"]}));
+    assert_eq!(only(&rest)["id"], line);
+    assert!(rest["target"].get("nextOffset").is_none());
+    assert!(s.execute("inspect.designContext", &json!({"childrenOf": frame, "scope": "document"})).is_err());
+}
+
+#[test]
+fn compact_instances_reuse_properties_without_losing_individual_positions() {
+    let mut s = session();
+    let b = node(&mut s, json!({"type": "frame", "width": 80, "height": 32}));
+    node(&mut s, json!({"type": "text", "parent": b, "text": "Shared caption"}));
+    let main = id(&s.execute("component.create", &json!({"ids": [b]})).unwrap());
+    let a = id(&s.execute("instance.create", &json!({"component": main, "x": 12})).unwrap());
+    let b = id(&s.execute("instance.create", &json!({"component": main, "x": 160})).unwrap());
+    let full = context(&mut s, json!({"ids": [a, b]}));
+    let small = context(&mut s, json!({"ids": [a, b], "compact": true}));
+    assert!(small.to_string().len() < full.to_string().len());
+    let child = &small["nodes"][0]["children"][0];
+    assert_eq!(small["definitions"][child["definition"].as_str().unwrap()]["characters"], "Shared caption");
+    for i in 0..2 {
+        let item = &small["nodes"][i];
+        assert_eq!(item["id"], full["nodes"][i]["id"]);
+        let mut fields = small["definitions"][item["definition"].as_str().unwrap()].as_object().unwrap().clone();
+        fields.extend(item["explicit"].as_object().unwrap().clone());
+        assert_eq!(Value::Object(fields), full["nodes"][i]["explicit"]);
+    }
+}

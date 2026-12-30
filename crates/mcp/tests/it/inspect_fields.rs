@@ -289,3 +289,26 @@ fn design_context_tool_reads_the_selection_and_fits_the_clients_limit() {
     assert!(small["target"]["layers"].as_u64().unwrap() < 201);
     assert!(small["truncated"]["layersLeftOut"].as_u64().unwrap() > 0);
 }
+
+#[test]
+fn a_byte_limited_context_resumes_by_actual_root_count() {
+    let mut c = Client::new();
+    let mut frames = Vec::new();
+    for _ in 0..64 {
+        let f = c.ok("create_node", json!({"type": "frame", "name": "A".repeat(120), "width": 24, "height": 24}));
+        frames.push(f["id"].clone());
+    }
+    let mut offset = 0;
+    loop {
+        let v = c.ok("design_context", json!({"ids": frames, "compact": true, "offset": offset, "limit": 64, "maxBytes": 8192}));
+        let n = v["nodes"].as_array().unwrap().len();
+        assert!(n > 0 && n < frames.len());
+        assert_eq!(v["target"]["ids"], json!(&frames[offset..offset+n]));
+        offset += n;
+        if offset == frames.len() {
+            assert!(v["target"].get("nextOffset").is_none());
+            break;
+        }
+        assert_eq!(v["target"]["nextOffset"], offset);
+    }
+}

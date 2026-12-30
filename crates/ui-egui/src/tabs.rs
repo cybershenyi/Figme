@@ -137,14 +137,41 @@ fn ai_prompt(app: &FigApp, cn: bool) -> Option<String> {
     Some(format!("{instruction}\n{data}\n\n{task}"))
 }
 
+/// A bounded, opt-in clipboard payload. Names may be paths or text layer contents;
+/// only allow routing ids, type and geometry through this boundary.
+fn selection_prompt(session: &figcraft_engine::Session, cn: bool) -> Option<String> {
+    const PREVIEW: usize = 32;
+    let ds = session.ds().ok()?;
+    if ds.selection.is_empty() {
+        return None;
+    }
+    let items: Vec<_> = ds.selection.iter().take(PREVIEW).filter_map(|id| {
+        let n = ds.doc.node(*id)?;
+        Some(json!({"id": id, "type": n.kind.type_name(), "width": n.width, "height": n.height}))
+    }).collect();
+    let data = json!({
+        "document": session.ai_target().ok()?,
+        "pageId": ds.page,
+        "selectionCount": ds.selection.len(),
+        "selectionPreview": items,
+    });
+    let instruction = if cn {
+        "请用本机 figcraft_live MCP 连接下方 document 完整链接指定的 Figme 文档。以下是复制时的选区摘要（最多 32 项）。请先核对当前选区，按需用 design_context 传 scope=selection、compact=true 和 limit，按 target.nextOffset 续读。"
+    } else {
+        "Connect to the Figme document below using its full document link with local figcraft_live MCP. This selection preview includes up to 32 items. Verify the current selection, then use design_context with scope=selection, compact=true and limit, following target.nextOffset."
+    };
+    let task = if cn { "我的任务：" } else { "Task: " };
+    Some(format!("{instruction}\n{data}\n\n{task}"))
+}
+
 fn copy_for_ai(app: &mut FigApp, ui: &mut Ui, r: Rect, t: &Tokens, cn: bool) {
     let enabled = !app.ui.home && app.ui.present.is_none() && app.session.ds().is_ok();
     let label = if cn { "复制给 AI" } else { "Copy for AI" };
     let tip = match (enabled, cn) {
         (false, true) => "请先打开文档",
         (false, false) => "Open a document first",
-        (true, true) => "复制当前文档的 MCP 指令",
-        (true, false) => "Copy MCP instructions for this document",
+        (true, true) => "复制当前文档的 MCP 指令 · 右键可复制选区摘要",
+        (true, false) => "Copy MCP instructions · Right-click for a selection summary",
     };
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(r, ui.scope_id().with("copy-for-ai"), sense).tip(tip);
@@ -185,22 +212,45 @@ fn copy_for_ai(app: &mut FigApp, ui: &mut Ui, r: Rect, t: &Tokens, cn: bool) {
     } else {
         p.image(handle.id(), icon, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), color);
     }
-    if !enabled || !resp.clicked() || app.control_synthetic { return; }
+    if !enabled || app.control_synthetic { return; }
+    let keys = resp.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F10));
+    let mut summary = false;
+    crate::right::context_popup_or_keys(&resp, keys).show(|ui| {
+        let action = if cn { "复制 MCP 指令及选区摘要" } else { "Copy MCP instructions with selection summary" };
+        if crate::right::menu_item(ui, action, "") {
+            summary = true;
+            ui.close();
+        }
+    });
+    if !summary && !resp.clicked() { return; }
+    if copy_mcp(app, summary) { ui.data_mut(|d| d.insert_temp(state_id, (doc, now + 1.5))); }
+    else { ui.data_mut(|d| d.remove::<(Option<u64>, f64)>(state_id)); }
+}
+
+pub(crate) fn copy_mcp(app: &mut FigApp, summary: bool) -> bool {
+    if app.control_synthetic || app.ui.home || app.session.ds().is_err() { return false; }
+    let cn = crate::i18n::current_code().starts_with("zh");
+    if summary && app.session.selection().is_empty() {
+        app.toast(if cn { "请先选中画板或图层" } else { "Select a frame or layer first" });
+        return false;
+    }
     let consent = figcraft_engine::agents_consent(app.session.prefs.connect_agents);
     if !app.agents.as_ref().map_or(consent, |agents| agents.allowed(consent)) {
         app.ui.agent_settings = true;
         app.toast(if cn { "请先在设置中启用 MCP" } else { "Enable MCP in settings first" });
-        return;
+        return false;
     }
-    let copied = ai_prompt(app, cn).is_some_and(|s| app.services.try_copy_prompt(&s));
-    if copied { ui.data_mut(|d| d.insert_temp(state_id, (doc, now + 1.5))); }
-    else { ui.data_mut(|d| d.remove::<(Option<u64>, f64)>(state_id)); }
+    let prompt = if summary { selection_prompt(&app.session, cn) } else { ai_prompt(app, cn) };
+    let copied = prompt.is_some_and(|s| app.services.try_copy_prompt(&s));
     app.toast(match (copied, cn) {
+        (true, true) if summary => "已复制 MCP 指令及选区摘要，不含图层名称和正文。",
+        (true, false) if summary => "Copied MCP instructions and selection summary without layer names or text.",
         (true, true) => "已复制连接指令，可直接粘贴到 Codex、Claude Code 等 AI 工具的对话框中。",
         (true, false) => "Copied. Paste into Codex, Claude Code or another MCP chat.",
         (false, true) => "复制失败，请重试。",
         (false, false) => "Copy failed. Please try again.",
     });
+    copied
 }
 
 /// Draw the top tab bar: Home, document and presenter tabs, new-tab and window controls,
@@ -1666,6 +1716,26 @@ mod layout_tests {
     };
     use egui::{Rect, pos2};
     use figcraft_engine::tab_groups::TabGroups;
+
+    #[test]
+    fn mcp_selection_summary_uses_ids_and_sizes_without_user_content() {
+        use serde_json::json;
+        let mut s = figcraft_engine::Session::new();
+        s.execute("file.new", &json!({"name": "/private/secret"})).unwrap();
+        s.execute("select.set", &json!({"ids": []})).unwrap();
+        assert!(super::selection_prompt(&s, false).is_none());
+        let layer = s.execute("node.create", &json!({"type": "text", "name": "secret-name", "text": "secret-body"})).unwrap();
+        s.execute("select.set", &json!({"ids": [layer["id"]]})).unwrap();
+        for cn in [true, false] {
+            let prompt = super::selection_prompt(&s, cn).unwrap();
+            assert!(!prompt.contains("secret"));
+            let data: serde_json::Value = serde_json::from_str(prompt.lines().nth(1).unwrap()).unwrap();
+            assert_eq!(data["document"], s.ai_target().unwrap());
+            assert_eq!(data["selectionCount"], 1);
+            assert_eq!(data["selectionPreview"][0]["id"], layer["id"]);
+            assert!(data["selectionPreview"][0]["width"].is_number());
+        }
+    }
 
     fn row(n: usize) -> Vec<(usize, Rect)> {
         (0..n).map(|index| (index, Rect::from_min_max(pos2(index as f32 * 120.0, 0.0), pos2((index + 1) as f32 * 120.0, 40.0)))).collect()

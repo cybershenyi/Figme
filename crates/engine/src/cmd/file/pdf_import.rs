@@ -90,6 +90,8 @@ fn painted_quad(w: u32, h: u32, m: Affine, data: &[u8]) -> Option<Quad> {
 
 #[derive(Default)]
 struct Page {
+    missing_font: Option<(String, &'static str)>,
+    replace_missing: bool,
     ai: bool,
     body: String,
     lines: Vec<Line>,
@@ -103,7 +105,7 @@ struct Page {
     substitutes: HashMap<u128, String>,
     marks: Vec<(String, Rect)>,
     clips: Vec<Option<(usize, usize, Option<Quad>)>>,
-    last_image: Option<(usize, usize, Quad)>,
+    last_painted_quad: Option<(usize, usize, Quad)>,
     groups: Vec<bool>,
     mode: pdf::BlendMode,
     approx: bool,
@@ -234,7 +236,7 @@ impl Page {
             matrix(m),
             base64::engine::general_purpose::STANDARD.encode(png)
         );
-        self.last_image = painted_quad(w, h, m, data).map(|bounds| (start, self.body.len(), bounds));
+        self.last_painted_quad = painted_quad(w, h, m, data).map(|bounds| (start, self.body.len(), bounds));
     }
 }
 impl<'a> Device<'a> for Page {
@@ -266,7 +268,22 @@ impl<'a> Device<'a> for Page {
                 )
             }
         };
+        let start = self.body.len();
         let _ = write!(self.body, "<path d='{}' transform='{}' {attrs}/>", p.to_svg(), matrix(t));
+        // Tight masks around table rules multiply edge coverage at low zoom.
+        // Drop a redundant mask only if the whole painted rectangle fits.
+        use figcraft_geom::kurbo::{Cap, PathEl};
+        if let pdf::PathDrawMode::Stroke(stroke) = mode
+            && stroke.line_cap == Cap::Butt
+            && let [PathEl::MoveTo(a), PathEl::LineTo(b)] = p.elements()
+            && a != b
+        {
+            let v = *b - *a;
+            let n = figcraft_geom::kurbo::Vec2::new(-v.y, v.x)
+                * (0.5 * f64::from(stroke.line_width.max(0.1)) / v.hypot());
+            let bounds = [*a + n, *b + n, *b - n, *a - n].map(|point| t * point);
+            self.last_painted_quad = Some((start, self.body.len(), bounds));
+        }
     }
     fn push_clip_path(&mut self, c: &pdf::ClipPath) {
         self.flush();
@@ -289,14 +306,14 @@ impl<'a> Device<'a> for Page {
     fn pop_clip_path(&mut self) {
         if let Some(Some((start, content, clip))) = self.clips.pop() {
             self.flush();
-            // Remove only wrappers whose entire contents are a single fully covered image.
-            if let (Some(r), Some((a, b, bounds))) = (clip, self.last_image)
+            // Remove only wrappers whose entire contents are a single fully covered image or straight stroke.
+            if let (Some(r), Some((a, b, bounds))) = (clip, self.last_painted_quad)
                 && a == content
                 && b == self.body.len()
                 && covers(r, bounds)
             {
                 self.body.replace_range(start..content, "");
-                self.last_image = Some((start, self.body.len(), bounds));
+                self.last_painted_quad = Some((start, self.body.len(), bounds));
                 return;
             }
             self.body.push_str("</g>")
@@ -379,7 +396,13 @@ impl<'a> Device<'a> for Page {
                     unicode = Some(BfString::Char(c));
                     original = Some(subset.face.family.clone());
                 } else if mapped.is_some() && !subset.reverse.is_empty() {
-                    replacement = mapped.filter(|_| self.ai).and_then(ai_fallback);
+                    if let Some(family) = mapped.and_then(ai_fallback) {
+                        if self.ai || self.replace_missing {
+                            replacement = Some(family);
+                        } else {
+                            self.missing_font.get_or_insert_with(|| (self.font_names.get(&key).cloned().unwrap_or_else(|| subset.face.family.clone()),family));
+                        }
+                    }
                     original = replacement.map(str::to_owned);
                     if original.is_none() { unicode = None; }
                 }
@@ -468,7 +491,11 @@ impl<'a> Device<'a> for Page {
                     let mut face = face.clone();
                     if self.substitutes.contains_key(&o.font_cache_key()) && o.font_data().is_some_and(|f| f.embedded) {
                         let path = o.outline();
-                        if self.ai && let Some(family) = text.chars().next().and_then(ai_fallback) {
+                        let fallback = text.chars().next().and_then(ai_fallback);
+                        if !self.ai && let Some(family) = fallback {
+                            self.missing_font.get_or_insert_with(|| (self.substitutes[&o.font_cache_key()].clone(),family));
+                        }
+                        if (self.ai || self.replace_missing) && let Some(family) = fallback {
                             replacement = Some(family);
                             face = format!(r#"font-family="{family}""#);
                         } else if !path.is_empty() {
@@ -805,6 +832,7 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, kind: Source, mu
     let columns = if count > 100 { (count as f64).sqrt().ceil() as usize } else { count };
     let mut row_y = origin.1;
     let mut row_height = 0.0_f64;
+    let mut replace_fonts = None;
     let mut total = 0;
     for (i, page) in input.pages().iter().enumerate() {
         let tx = page.initial_transform(true).to_kurbo();
@@ -846,7 +874,7 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, kind: Source, mu
                 pdf::InterpreterSettings::default(),
             )
         };
-        let mut dev = Page { ai, ..Page::default() };
+        let mut dev = Page { ai, replace_missing: replace_fonts == Some(true), ..Page::default() };
         craft_pdf::interpret_page(page, &mut make_ctx(), &mut dev).map_err(|e| err(e.to_string()))?;
         // Replay only when a missing character table was actually reconstructed.
         let mut repaired = false;
@@ -859,8 +887,20 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, kind: Source, mu
             }
         }
         if repaired {
-            dev = Page { ai, font_names: std::mem::take(&mut dev.font_names), embedded: std::mem::take(&mut dev.embedded), ..Page::default() };
+            dev = Page { ai, replace_missing: replace_fonts == Some(true), font_names: std::mem::take(&mut dev.font_names), embedded: std::mem::take(&mut dev.embedded), ..Page::default() };
             craft_pdf::interpret_page(page, &mut make_ctx(), &mut dev).map_err(|e| err(e.to_string()))?;
+        }
+        if kind == Source::Pdf && replace_fonts.is_none() && !dev.overflow
+            && let Some((name, family)) = &dev.missing_font
+            && let Some(ask) = s.pdf_font_prompt
+        {
+            let replace = ask(name, family);
+            replace_fonts = Some(replace);
+            if replace {
+                dev = Page { ai, replace_missing: true, font_names: std::mem::take(&mut dev.font_names),
+                    embedded: std::mem::take(&mut dev.embedded), ..Page::default() };
+                craft_pdf::interpret_page(page, &mut make_ctx(), &mut dev).map_err(|e| err(e.to_string()))?;
+            }
         }
         dev.flush();
         // Keep the subset for decoding and positioning. Only switch editable
@@ -868,9 +908,15 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, kind: Source, mu
         let mut locals = HashMap::new();
         for (key, subset) in &dev.embedded {
             let Some(subset) = subset else { continue };
+            let ps = subset.face.source_postscript();
+            let source = ps.as_deref().and_then(crate::fonts::pdf_source_name)
+                .or_else(|| dev.font_names.get(key).and_then(|s| crate::fonts::pdf_source_name(s)));
+            if let Some(name) = source {
+                doc.plugin_data.entry(crate::fonts::PDF_NAMES.into()).or_default()
+                    .insert(subset.face.family.clone(), name.to_owned());
+            }
             if kind == Source::Pdf
-                && let Some(ps) = subset.face.source_postscript().or_else(|| dev.font_names.remove(key))
-                && let Some(name) = ps.rsplit('+').next()
+                && let Some(name) = source
                 && let Some((family, style)) = figcraft_text::fontdb::postscript_face(name)
                 && let Some(local) = figcraft_text::fontdb::find_face(&family, &style)
                 && local.postscript.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(name))

@@ -1397,6 +1397,15 @@ fn draw(p: &P, icon: Icon) {
             p.line(5.15, 6.15, 10.2, 11.2);
             p.line(6.4, 13.45, 14.0, 13.45);
         }
+        SmoothBrush => {
+            let wave: Vec<_> = (0..=24).map(|i| {
+                let u = i as f32 / 24.;
+                (1.5+13.*u, 9. - 3.4*(TAU*u).sin())
+            }).collect();
+            p.path(&wave, false);
+            p.line(10.5, 3.5, 14.5, 3.5);
+            p.line(12.5, 1.5, 12.5, 5.5);
+        }
         VariableWidth => {
             // Taper the stroke through the middle of the two width handles.
             let edge = |i, side: f32| {

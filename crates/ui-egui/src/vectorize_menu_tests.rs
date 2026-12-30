@@ -1,8 +1,8 @@
 //! Vectorize in the right-click menu: offered when every selected layer has an image fill (Crop
-//! image only for one), and choosing it replaces the image layer with its traced group.
+//! image only for one), and opening the preview leaves the image untouched.
 
 use egui::Pos2;
-use figcraft_doc::{NodeId, NodeKind};
+use figcraft_doc::NodeId;
 use figcraft_engine::params::id_of;
 use serde_json::json;
 
@@ -39,9 +39,8 @@ fn the_context_menu_offers_vectorize_for_image_layers_and_runs_it() {
     u.button(at, true);
     u.button(at, false);
     let doc = u.app.session.doc().unwrap();
-    assert!(!doc.contains(layer), "the image layer is replaced");
-    let sel = u.app.session.selection();
-    assert!(matches!(sel.as_slice(), [g] if matches!(doc.node(*g).unwrap().kind, NodeKind::Group)), "its group is selected");
+    assert!(doc.contains(layer), "the source stays until the user confirms");
+    assert!(u.app.ui.vectorize.is_some(), "the settings dialog opens");
 }
 
 /// Without PhotoCraft, Edit in PhotoCraft still writes the image and says where it went.

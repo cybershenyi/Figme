@@ -94,3 +94,43 @@ fn layers_without_an_image_and_bad_options_are_refused() {
     }
     assert_eq!(s.doc().unwrap().node(page).unwrap().children, before, "nothing changed");
 }
+
+#[test]
+fn one_color_threshold_keeps_the_darker_blue_and_keeps_original_visible() {
+    let mut s = Session::new();
+    let image = image_layer(&mut s);
+    let params = json!({"ids": [image], "mode":"mono", "threshold":0.2, "colors":64, "smoothness":0.7, "original":"keep"});
+    let result = ex(&mut s, "image.vectorize", params);
+    let group = id_of(&result["ids"][0]).unwrap();
+    assert!(s.doc().unwrap().node(image).unwrap().visible);
+    assert_eq!(color_at(&s, &[group], 100.0, 150.0)[3], 0);
+    assert!(color_at(&s, &[group], 250.0, 150.0)[2] > 180);
+    for p in [json!({"mode":"bad"}), json!({"colors":65}), json!({"threshold":1.1}), json!({"smoothness":-0.1}), json!({"original":"bad"})] {
+        let mut p = p;
+        p["ids"] = json!([image]);
+        assert!(s.execute("image.vectorize", &p).is_err());
+    }
+}
+
+#[test]
+fn desktop_preview_cancel_and_stale_results_never_replace_an_image() {
+    use crate::cmd::image::vectorize::Work;
+    let mut s = Session::new();
+    let image = image_layer(&mut s);
+    let params = json!({"ids":[image], "original":"hide"});
+    let before = s.undo_depth();
+    let preview = Work::new(&s, &params).unwrap().preview(|_| true).unwrap();
+    assert!(preview.data().iter().any(|byte| *byte > 0));
+    assert!(Work::new(&s, &params).unwrap().process(|n| n < 0.2).is_err());
+    assert_eq!(before, s.undo_depth());
+    let prepared = Work::new(&s, &params).unwrap().process(|_| true).unwrap();
+    ex(&mut s, "node.set", json!({"ids":[image], "props":{"width":180}}));
+    assert!(prepared.commit(&mut s).is_err());
+    assert!(s.doc().unwrap().node(image).unwrap().visible);
+    let result = Work::new(&s, &params).unwrap().process(|_| true).unwrap().commit(&mut s).unwrap();
+    let group = id_of(&result["ids"][0]).unwrap();
+    assert!(!s.doc().unwrap().node(image).unwrap().visible);
+    ex(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().unwrap().node(image).unwrap().visible);
+    assert!(!s.doc().unwrap().contains(group));
+}

@@ -2511,3 +2511,51 @@ fn draft_is_dropped_when_layer_value_changes_externally() {
     assert_eq!(h_editing, None, "draft must be dropped when layer size changes");
     assert_eq!(field(&mut u, "Height").1, "75", "Height field must show the new layer size");
 }
+
+#[test]
+fn native_colour_picker_rows_share_the_colour_and_alpha() {
+    use crate::live_tests::{flat, text_center};
+    let (mut u, a, _) = setup();
+    u.app.ui.picker = Some(crate::colorpicker::PickerTarget::Paint { fills: true, index: 0, ids: vec![a] });
+    for dark in [false, true] {
+        u.app.session.execute(if dark { "view.themeDark" } else { "view.themeLight" }, &json!({})).unwrap();
+        for _ in 0..5 {
+            u.frame(vec![]);
+        }
+        let shapes = flat(&u.frame_output(vec![]).shapes);
+        let hex = text_center(&shapes, "Hex");
+        let hsb = text_center(&shapes, "HSB");
+        assert!((hex.x - hsb.x).abs() < 8.0 && hsb.y > hex.y);
+        for id in ["hsb_h", "hsb_s", "hsb_b"] {
+            assert!((lead(&u, Id::unique(("cp_f", id))).y - hsb.y).abs() < 12.0);
+        }
+        let alpha = lead(&u, Id::unique("cp_second_a"));
+        assert!(alpha.y > lead(&u, Id::unique("cp_a")).y);
+        let before = undo_steps(&u);
+        drag(&mut u, alpha, -20.0, Modifiers::NONE);
+        assert_eq!(undo_steps(&u), before + 1);
+    }
+}
+
+#[test]
+#[ignore = "requires a PDF containing an embedded FZSS subset; set FIGME_TEST_PDF"]
+fn embedded_pdf_source_label_round_trip() {
+    let mut s = Session::new();
+    let path = std::env::var("FIGME_TEST_PDF").unwrap();
+    s.execute("file.import", &json!({"path":path})).unwrap();
+    let verify = |s: &Session| {
+        let doc = s.doc().unwrap();
+        let family = doc.nodes().find_map(|n| match &n.kind {
+            figcraft_doc::NodeKind::Text(t) if figcraft_engine::fonts::pdf_font_name(doc, &t.style.font_family) == Some("FZSS--GB1-4") =>
+                Some(t.style.font_family.as_str()),
+            _ => None,
+        }).unwrap();
+        let label = crate::font_links::document_label(Some(doc), family);
+        assert!(label.contains("FZSS--GB1-4") && !label.contains("PDF-"));
+    };
+    verify(&s);
+    let data = s.execute("file.saveAs", &json!({"data":true})).unwrap();
+    let mut reopened = Session::new();
+    reopened.execute("file.open", &json!({"data":data["data"],"name":"test.figcraft"})).unwrap();
+    verify(&reopened);
+}

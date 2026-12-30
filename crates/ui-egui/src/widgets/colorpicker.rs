@@ -572,8 +572,19 @@ const MODELS: [&str; 7] = ["Hex", "RGB", "HSL", "HSB", "LCH", "OKLCH", "CSS"];
 /// The model dropdown with its fields and the alpha field. Returns a new colour and whether the
 /// edit is done (false while a field is being scrubbed).
 fn model_fields(ui: &mut Ui, c: Color) -> Option<(Color, bool)> {
-    let model_id = Id::unique("cp_model");
-    let model: usize = ui.data(|d| d.get_temp(model_id)).unwrap_or(0).min(MODELS.len() - 1);
+    let ids = [Id::unique("cp_model"), Id::unique("cp_second_model")];
+    let mut models = ui.data(|d| [d.get_temp::<usize>(ids[0]).unwrap_or(0), d.get_temp::<usize>(ids[1]).unwrap_or(3)]);
+    if models[0] == models[1] {
+        models[1] = if models[0] == 3 { 0 } else { 3 };
+    }
+    let first = model_row(ui, c, 0, models[0], ids, models[1]);
+    let next = first.map_or(c, |(color, _)| color);
+    model_row(ui, next, 1, models[1], ids, models[0]).or(first)
+}
+
+// Both rows use the original field editors. Selecting the other model swaps
+// the rows, so a model's text editor and scrub state are never drawn twice.
+fn model_row(ui: &mut Ui, c: Color, row: usize, model: usize, ids: [Id; 2], other: usize) -> Option<(Color, bool)> {
     let mut out: Option<Color> = None;
     let mut done = true;
     widgets::start_row(ui, 16.0, |ui| {
@@ -584,7 +595,12 @@ fn model_fields(ui: &mut Ui, c: Color) -> Option<(Color, bool)> {
         crate::right::menu_popup(&resp).show(|ui| {
             for (i, m) in MODELS.iter().enumerate() {
                 if crate::right::menu_item(ui, m, "") {
-                    ui.data_mut(|d| d.insert_temp(model_id, i));
+                    ui.data_mut(|d| {
+                        d.insert_temp(ids[row], i);
+                        if i == other {
+                            d.insert_temp(ids[1 - row], model);
+                        }
+                    });
                     ui.close();
                 }
             }
@@ -618,7 +634,7 @@ fn model_fields(ui: &mut Ui, c: Color) -> Option<(Color, bool)> {
                 let Some(spec) = Polar::of(name) else { return };
                 // The values last shown or typed stay while the colour is theirs: a chroma lowered to
                 // fit sRGB, or a hue on a grey, isn't read back from the colour on the next frame.
-                let kept_id = Id::unique("cp_polar");
+                let kept_id = Id::unique(if row == 0 { "cp_polar" } else { "cp_second_polar" });
                 let rgba = c.to_rgba8();
                 let vals = ui
                     .data(|d| d.get_temp::<(&'static str, [f64; 3], [u8; 4])>(kept_id))
@@ -660,7 +676,8 @@ fn model_fields(ui: &mut Ui, c: Color) -> Option<(Color, bool)> {
         }
         if MODELS.get(model) != Some(&"CSS") {
             let alpha = Some((f64::from(out.unwrap_or(c).a) * 100.0).round());
-            let edit = match widgets::number_field(ui, Id::unique("cp_a"), widgets::Lead::None, alpha, "%", if wide { 40.0 } else { 44.0 }, 1.0) {
+            let alpha_id = Id::unique(if row == 0 { "cp_a" } else { "cp_second_a" });
+            let edit = match widgets::number_field(ui, alpha_id, widgets::Lead::None, alpha, "%", if wide { 40.0 } else { 44.0 }, 1.0) {
                 Some(widgets::FieldEdit::Set(v)) => Some((v, true)),
                 Some(widgets::FieldEdit::Scrub(v, end)) => Some((v, end)),
                 None => None,

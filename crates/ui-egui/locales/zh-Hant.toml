@@ -9,6 +9,13 @@ name = "繁體中文（台灣）"
 status = "draft — needs native review"
 
 [ui]
+"Smooth brush" = "平滑筆刷"
+"Remove solid background…" = "移除純色背景…"
+"Select image layers first" = "請先選擇圖片圖層"
+"Use a still image with a uniform border. Higher tolerance removes more similar colours." = "適用於邊緣底色均勻的靜態圖片。容差越高，移除的近似色越多。"
+"Colour tolerance" = "顏色容差"
+"Clear matching colours inside letters and shapes" = "一併清除文字和圖形內部的同色背景"
+"Remove background" = "移除背景"
 "% of all commits" = "所有提交的百分比"
 "(no longer published)" = "(已不再發佈)"
 "({n} warnings: some entries were skipped)" = { other = "({n} 個警告：部分項目已略過)" }

@@ -21,7 +21,7 @@ use figcraft_doc::{PrintSettings, VdCompat};
 #[command(
     name = "figcraft-cli",
     bin_name = "figcraft-cli",
-    version = env!("CARGO_PKG_VERSION"),
+    version = option_env!("FIGME_BETA_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
     propagate_version = true,
     arg_required_else_help = true,
     after_help = "Exit status:\n  0  success\n  1  a command failed\n  2  usage error\n\nA process ended by a signal exits 128 + the signal number (130 for Ctrl-C), as in the shell.\n\nSee docs/cli.md and docs/mcp.md."

@@ -9,7 +9,8 @@ use super::{CommandSpec, ok};
 use crate::params::{f64_of, get, req_index, req_string, req_targets, string, targets};
 use crate::{EngineError, Result, Session, bad, spec};
 
-mod vectorize;
+mod plain_background;
+pub mod vectorize;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -89,9 +90,20 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "image.vectorize",
             "Vectorize",
-            "{ids?, colors? (1–32, default 8), detail? (0–1, default 0.5: more pixels traced, smaller specks kept, outlines closer to them), keepOriginal? (default false: the layer is replaced; true hides it under the result)} → {ids}: each layer's visible image fills, as they draw in its box, traced into a group of filled vector layers in its place, one per colour, the largest area at the bottom and each reaching under the ones above it; transparent areas get none. Layers without an image fill are refused",
+            "{ids?, colors? (1–64, default 8), mode? (color|mono), threshold? (0–1, mono keeps dark pixels up to this luminance, default 0.5), detail? (0–1, default 0.5), smoothness? (0–1, default 0.5), original? (hide|keep|remove, default remove), keepOriginal? (legacy true hides the layer, ignored if original is set)} → {ids}: each layer's visible image fills, as they draw in its box, traced into a group of filled vector layers in its place, one per colour, the largest area at the bottom and each reaching under the ones above it; transparent areas get none. Layers without an image fill are refused",
             true,
             vectorize::vectorize
+        ),
+        spec!(
+            "image.removeWhiteFringe", "Remove white fringe",
+            "{ids?, index?} → {changed}: clean white matte on transparent image edges", true, plain_background::fringe
+        ),
+        spec!(
+            "image.removeBackground",
+            "Remove solid background…",
+            "{ids?, index? (default top visible image fill), tolerance? (0–1, default 0.08), holes? (default true)} → {changed}: remove a solid background sampled from the image border. Set holes to false to keep enclosed areas. Still images only, up to 40 MP. Preserves crop and adjustments.",
+            true,
+            plain_background::remove
         ),
         spec!(
             "image.data",

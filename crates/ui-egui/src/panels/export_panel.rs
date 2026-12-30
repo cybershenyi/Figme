@@ -203,10 +203,43 @@ fn merged_pdf(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId], ext
     }
     widgets::note(ui, if cn { "PDF 每个画板一页，保留可编辑文字" } else { "PDF · One frame per page · Editable text" }, Tokens::get(ui.ctx()).text_secondary);
     let pdf_clicked = wide_button(ui, title);
+    #[cfg(not(target_arch = "wasm32"))]
+    if sel.len() == 2 && doc.kind.is_design() && !app.services.downloads()
+        && sel.iter().all(|id| doc.node(*id).is_some_and(|n| n.width == 466. && n.height == 466.))
+    {
+        if wide_button(ui, tr("Watchface resource ZIP (HWHD09)")) {
+            crate::dialogs::begin_watchface(app);
+        }
+        widgets::note(ui, tr("ACTIVE + AOD resources only, not an installable HWT."), Tokens::get(ui.ctx()).text_secondary);
+    }
     let ai = extra == Some(ExportAction::Ai);
     let vc = extra == Some(ExportAction::VectorCraft);
-    let (ai_title, vc_title) = extra_titles(cn);
     if pdf_clicked || ai || vc {
+        save_frames(app,doc,sel,order,ai,vc,compact,omit);
+    }
+}
+
+pub(crate) fn frame_shortcut(app: &mut FigApp, format: &str) {
+    let Ok(ds) = app.session.ds() else { return };
+    let doc = ds.doc.clone();
+    let ids = app.session.selection().to_vec();
+    if ids.is_empty() || !ids.iter().all(|id| doc.node(*id).is_some_and(|n| n.visible && matches!(n.kind, NodeKind::Frame))) {
+        app.toast(tr("Select frames"));
+        return;
+    }
+    let mut order = ids.clone();
+    order.sort_by(|a,b| {
+        let a = doc.world_bounds(*a).unwrap_or_default();
+        let b = doc.world_bounds(*b).unwrap_or_default();
+        a.y0.total_cmp(&b.y0).then(a.x0.total_cmp(&b.x0))
+    });
+    save_frames(app,&doc,&ids,order,format=="ai",format=="vectorcraft",true,true);
+}
+
+fn save_frames(app: &mut FigApp,doc: &Document,sel: &[NodeId],order: Vec<NodeId>,ai:bool,vc:bool,compact:bool,omit:bool) {
+        let cn = crate::i18n::current_code().starts_with("zh");
+        let title = if cn { "合并导出 PDF" } else { "Merge to PDF" };
+        let (ai_title, vc_title) = extra_titles(cn);
         let title = if vc { vc_title } else if ai { ai_title } else { title };
         let suffix = if vc { "vectorcraft" } else if ai { "ai" } else { "pdf" };
         let names:Vec<_>=sel.iter().filter_map(|id|doc.node(*id).map(|n|n.name.as_str())).collect();
@@ -229,7 +262,6 @@ fn merged_pdf(app: &mut FigApp, ui: &mut Ui, doc: &Document, sel: &[NodeId], ext
                 }
             });
         }
-    }
 
 }
 
@@ -242,7 +274,7 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, doc: &Arc<Document>, sel: &[NodeId
         apply_svg(setting, app.session.prefs.svg_choices);
     }
     let tip = if mixed { tr("Replace mixed export settings") } else { tr("Add export setting") };
-    let quick = if crate::i18n::current_code().starts_with("zh") { "极速导出 · PNG 1× (F12)" } else { "Quick export · PNG 1× (F12)" };
+    let quick = if crate::i18n::current_code().starts_with("zh") { "极速导出 · PNG 1×" } else { "Quick export · PNG 1×" };
     let frames = !sel.is_empty() && sel.iter().all(|id| doc.node(*id).is_some_and(|n| n.visible && matches!(n.kind, NodeKind::Frame)));
     let menu = frames && !app.services.downloads();
     let cn = crate::i18n::current_code().starts_with("zh");
@@ -778,6 +810,7 @@ pub(crate) fn wide_button(ui: &mut Ui, label: &str) -> bool {
         let shown = widgets::elide(ui, &label.replace(['\r', '\n'], " "), w - 16.0);
         let galley = ui.painter().layout_no_wrap(shown.clone(), regular(11.0), t.text);
         ui.painter().galley(r.center() - galley.size() / 2.0, galley, t.text);
+        crate::a11y::button(&resp, label);
         let resp = if shown == label { resp } else { resp.on_hover_text(label) };
         clicked = resp.clicked();
     });

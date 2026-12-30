@@ -175,6 +175,17 @@ pub static MENU: &[MenuItem] = &[
     m!("Object", "Release mask", "object.releaseMask"),
     m!("Object", "Set as thumbnail", "object.setThumbnail"),
     // FigCraft's own (in `OWN`): the way into crop mode that the Design panel also offers.
+    m!("Object", "Quick PNG export", "figme.quickPng"),
+    m!("Object", "Merge selected frames to PDF", "figme.pdf"),
+    m!("Object", "Export AI (PDF compatible)", "figme.ai"),
+    m!("Object", "Export VectorCraft project", "figme.vectorcraft"),
+    m!("Object", "Smooth brush", "figme.smooth"),
+    m!("Object", "Copy MCP instructions", "figme.copyMcp"),
+    m!("Object", "Copy MCP and selection summary", "figme.selectionMcp"),
+    m!("Object", "Clear horizontal guides", "figme.horizontal"),
+    m!("Object", "Clear vertical guides", "figme.vertical"),
+    m!("Object", "Remove white fringe", "image.removeWhiteFringe"),
+    m!("Object", "Remove solid background…", "image.removeBackground"),
     m!("Object", "Crop image", "image.crop"),
     m!("Object", "Vectorize", "image.vectorize"),
     m!("Object", "Edit in PhotoCraft", "image.editInPhotoCraft"),
@@ -337,7 +348,17 @@ pub fn items() -> impl Iterator<Item = &'static MenuItem> {
 /// Items the parity count leaves out (as it does the `collab.` ones): FigCraft's own, and the
 /// navigation bar's auto-hide and the document tool and export, whose places in the reference menu
 /// aren't recorded here.
-const OWN: [&str; 20] = [
+const OWN: [&str; 29] = [
+    "figme.quickPng",
+    "figme.pdf",
+    "figme.ai",
+    "figme.vectorcraft",
+    "figme.smooth",
+    "figme.copyMcp",
+    "figme.selectionMcp",
+    "figme.horizontal",
+    "figme.vertical",
+
     "edit.duplicateAsInstances",
     "bool.subtractEach",
     "bool.intersectEach",

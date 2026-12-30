@@ -14,6 +14,8 @@ impl Session {
         crate::booleans::register_mask_outline();
         Self {
             docs: Vec::new(),
+            pdf_font_prompt: None,
+            prepared_vector: None,
             active: 0,
             document_selection_revision: 0,
             clipboard: Clipboard::default(),

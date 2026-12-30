@@ -39,8 +39,16 @@ pub struct Traced {
 /// Trace `w` × `h` premultiplied RGBA pixels into shapes, bottom first. Transparent areas get
 /// none.
 pub fn trace(rgba: &[u8], w: usize, h: usize, o: &TraceOptions) -> Vec<Traced> {
+    trace_with_progress(rgba, w, h, o, None, |_| true)
+}
+
+/// Trace in colour or isolate pixels at or below a luminance threshold. The caller may
+/// abandon an obsolete preview or a whole conversion by returning false from progress.
+pub fn trace_with_progress(
+    rgba: &[u8], w: usize, h: usize, o: &TraceOptions, threshold: Option<f32>, mut progress: impl FnMut(f32) -> bool,
+) -> Vec<Traced> {
     let n = w.saturating_mul(h);
-    if n == 0 || rgba.len() < n * 4 {
+    if n == 0 || n > rgba.len() / 4 || !progress(0.0) {
         return Vec::new();
     }
     let color = |i: usize| {
@@ -48,18 +56,31 @@ pub fn trace(rgba: &[u8], w: usize, h: usize, o: &TraceOptions) -> Vec<Traced> {
         let a = f32::from(p[3].max(1));
         [0, 1, 2].map(|c| (f32::from(p[c]) * 255.0 / a).min(255.0))
     };
-    let opaque: Vec<usize> = (0..n).filter(|&i| rgba[i * 4 + 3] >= OPAQUE).collect();
+    let opaque: Vec<usize> = (0..n)
+        .filter(|&i| {
+            rgba[i * 4 + 3] >= OPAQUE && threshold.is_none_or(|limit| {
+                let [r, g, b] = color(i);
+                0.2126 * r + 0.7152 * g + 0.0722 * b <= limit * 255.0
+            })
+        })
+        .collect();
     if opaque.is_empty() {
         return Vec::new();
     }
     let step = opaque.len().div_ceil(SAMPLES);
     let samples: Vec<[f32; 3]> = opaque.iter().step_by(step).map(|&i| color(i)).collect();
-    let centres = kmeans(&samples, o.colors.clamp(1, 255));
+    let centres = kmeans(&samples, if threshold.is_some() { 1 } else { o.colors.clamp(1, 255) });
+    if !progress(0.12) {
+        return Vec::new();
+    }
     // Each opaque pixel's colour; transparent ones none.
     let mut label = vec![u8::MAX; n];
     let mut area = vec![0usize; centres.len()];
     let mut alpha = vec![0u64; centres.len()];
-    for &i in &opaque {
+    for (index, &i) in opaque.iter().enumerate() {
+        if index % 8192 == 0 && !progress(0.12 + 0.18 * index as f32 / opaque.len() as f32) {
+            return Vec::new();
+        }
         let k = nearest(&centres, &color(i));
         label[i] = k as u8;
         area[k] += 1;
@@ -71,22 +92,24 @@ pub fn trace(rgba: &[u8], w: usize, h: usize, o: &TraceOptions) -> Vec<Traced> {
     for (r, &k) in order.iter().enumerate() {
         rank[k] = r;
     }
-    order
-        .iter()
-        .enumerate()
-        .filter_map(|(r, &k)| {
-            let mut mask: Vec<bool> = label.iter().map(|&l| l != u8::MAX && rank[usize::from(l)] >= r).collect();
-            drop_specks(&mut mask, w, h, o.speckle);
-            let path = outline_path(&mask, w, h, o.tolerance);
-            let c = centres[k];
+    let mut shapes = Vec::new();
+    for (r, &k) in order.iter().enumerate() {
+        if !progress(0.3 + 0.7 * r as f32 / order.len() as f32) {
+            return Vec::new();
+        }
+        let mut mask: Vec<bool> = label.iter().map(|&l| l != u8::MAX && rank[usize::from(l)] >= r).collect();
+        drop_specks(&mut mask, w, h, o.speckle);
+        let path = outline_path(&mask, w, h, o.tolerance);
+        if !path.elements().is_empty() {
             let opacity = alpha[k] as f64 / area[k] as f64 / 255.0;
-            (!path.elements().is_empty()).then(|| Traced {
-                rgb: c.map(|v| v.round().clamp(0.0, 255.0) as u8),
+            shapes.push(Traced {
+                rgb: centres[k].map(|v| v.round().clamp(0.0, 255.0) as u8),
                 opacity: if opacity > 0.98 { 1.0 } else { opacity },
                 path,
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    shapes
 }
 
 fn dist2(a: &[f32; 3], b: &[f32; 3]) -> f32 {

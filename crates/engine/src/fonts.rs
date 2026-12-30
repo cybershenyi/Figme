@@ -14,6 +14,23 @@ use crate::cmd::CommandSpec;
 use crate::params::{get, req_targets};
 use crate::{Result, Session, bad, spec};
 
+// Keep PDF display names document-local. The hashed family remains the
+// renderer key: two subsets of the same typeface can have different glyphs.
+pub(crate) const PDF_NAMES: &str = "figme.fontNames.v1";
+
+pub fn pdf_font_name<'a>(doc: &'a Document, family: &str) -> Option<&'a str> {
+    doc.plugin_data.get(PDF_NAMES)?.get(family).map(String::as_str)
+}
+
+pub(crate) fn pdf_source_name(name: &str) -> Option<&str> {
+    let name = name.trim();
+    let name = match name.split_once('+') {
+        Some((prefix, rest)) if prefix.len() == 6 && prefix.bytes().all(|b| b.is_ascii_uppercase()) => rest.trim(),
+        _ => name,
+    };
+    (!name.is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)).then_some(name)
+}
+
 /// A family the document names that no installed or built-in font provides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Missing {

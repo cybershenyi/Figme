@@ -108,6 +108,20 @@ pub fn chinese_label(family: &str) -> Option<&'static str> {
     })
 }
 
+pub fn document_label<'a>(doc: Option<&'a figcraft_doc::Document>, family: &'a str) -> std::borrow::Cow<'a, str> {
+    use std::borrow::Cow;
+    if !family.starts_with("PDF-") {
+        return Cow::Borrowed(display_name(family));
+    }
+    let zh = crate::i18n::current_code().starts_with("zh");
+    let name = doc.and_then(|d| figcraft_engine::fonts::pdf_font_name(d, family));
+    let Some(name) = name else {
+        return Cow::Borrowed(if zh { "PDF 嵌入字体" } else { "Embedded PDF font" });
+    };
+    let label = if zh && name == "FZSS--GB1-4" { "方正书宋（FZSS--GB1-4）" } else { display_name(name) };
+    Cow::Owned(if zh { format!("{label} · 嵌入") } else { format!("{label} · Embedded") })
+}
+
 pub fn display_name(family: &str) -> &str {
     if crate::i18n::current_code().starts_with("zh") { chinese_label(family).unwrap_or(family) } else { family }
 }

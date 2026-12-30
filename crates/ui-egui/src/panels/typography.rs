@@ -418,6 +418,38 @@ mod variable_tests {
     }
 
     #[test]
+    #[ignore = "requires an installed SimSun font and FIGME_TEST_PDF with FZSS"]
+    fn embedded_pdf_replacement_preserves_content_and_undo() {
+        figcraft_text::fontdb::scan_system_fonts();
+        for dark in [false, true] {
+            let mut p = Panel::new();
+            if dark {
+                crate::theme::apply(&p.ctx, Tokens::dark());
+            }
+            let s = &mut p.app.session;
+            s.execute("file.import", &json!({"path": std::env::var("FIGME_TEST_PDF").unwrap()})).unwrap();
+            let doc = s.doc().unwrap();
+            let (id, original, content) = doc.nodes().find_map(|n| {
+                let t = n.kind.text()?;
+                let f = &t.style.font_family;
+                (figcraft_engine::fonts::pdf_font_name(doc, f) == Some("FZSS--GB1-4") && t.characters.contains('.'))
+                    .then(|| (n.id, f.clone(), t.characters.clone()))
+            }).unwrap();
+            s.execute("select.set", &json!({"ids":[id]})).unwrap();
+            let rows = p.frame(vec![]);
+            let at_font = rows.iter().find(|(v, _)| v.contains("FZSS")).unwrap().1;
+            let menu = p.click(at_font);
+            p.click(at(&menu, "Replace with local SimSun"));
+            let doc = p.app.session.doc().unwrap();
+            let t = doc.node(id).unwrap().kind.text().unwrap();
+            assert!(matches!(t.style.font_family.as_str(), "SimSun" | "宋体"));
+            assert_eq!(t.characters, content);
+            p.app.session.execute("edit.undo", &json!({})).unwrap();
+            assert_eq!(p.app.session.doc().unwrap().node(id).unwrap().kind.text().unwrap().style.font_family, original);
+        }
+    }
+
+    #[test]
     fn font_family_and_style_menus_start_with_apply_variable() {
         let mut p = Panel::new();
         for (field, shown, name) in [("fontStyle", "Regular", "Heading weight"), ("fontFamily", "Inter", "Heading font")] {

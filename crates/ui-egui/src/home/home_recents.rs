@@ -836,9 +836,7 @@ pub fn section(app: &mut FigApp, ui: &mut Ui, t: &Tokens, query: &str) -> usize 
 pub(crate) fn apply(app: &mut FigApp, action: Action, section: &str) {
     match action {
         Action::Open(path) => {
-            if app.run_user("file.open", json!({"path": path})).is_some() {
-                app.ui.home = false;
-            }
+            crate::pending_open::open_document(app, json!({"path": path}), false);
         }
         Action::Reveal(path) => app.services.reveal_path(Path::new(&path)),
         Action::Remove(path) => {

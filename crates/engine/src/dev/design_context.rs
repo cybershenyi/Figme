@@ -37,6 +37,7 @@ const DERIVED: [&str; 3] = ["absoluteBounds", "rotation", "gridCell"];
 /// What the tree used, to join at the top level.
 #[derive(Default)]
 struct Used {
+    compact: bool,
     variables: BTreeSet<String>,
     styles: BTreeSet<String>,
     components: BTreeSet<NodeId>,
@@ -212,6 +213,20 @@ fn layer(doc: &Document, id: NodeId, depth: usize, cap: usize, used: &mut Used) 
             out.insert(key.into(), v);
         }
     }
+    if used.compact {
+        explicit.remove("absoluteBounds");
+        if let Some(layout) = explicit.get_mut("layout").and_then(Value::as_object_mut)
+            && let Some(settings) = &n.layout
+        {
+            if settings.mode == figcraft_doc::LayoutMode::Grid {
+                layout.remove("wrap");
+            } else {
+                for field in ["rowTracks", "columnTracks", "gridRows", "gridColumns"] {
+                    layout.remove(field);
+                }
+            }
+        }
+    }
     let derived = split(doc, n, &mut explicit);
     let tokens = tokens(doc, n, used);
     let unsupported = limits(n);
@@ -251,6 +266,7 @@ fn layer(doc: &Document, id: NodeId, depth: usize, cap: usize, used: &mut Used) 
     }
     if depth == 0 {
         used.cut_by_depth = true;
+        out.insert("childrenOffset".into(), json!(0));
         out.insert("childCount".into(), json!(n.children.len()));
         return Some(Value::Object(out));
     }
@@ -263,6 +279,7 @@ fn layer(doc: &Document, id: NodeId, depth: usize, cap: usize, used: &mut Used) 
         children.extend(layer(doc, *c, depth - 1, cap, used));
     }
     if children.len() < n.children.len() {
+        out.insert("childrenOffset".into(), json!(children.len()));
         out.insert("childCount".into(), json!(n.children.len()));
     }
     out.insert("children".into(), Value::Array(children));
@@ -397,6 +414,13 @@ fn fonts(used: &BTreeMap<String, BTreeSet<String>>) -> Value {
 fn roots(s: &Session, p: &Value) -> Result<(&'static str, Vec<NodeId>)> {
     let cmd = "inspect.designContext";
     let doc = s.doc()?;
+    if let Some(parent) = get(p, "childrenOf") {
+        if ["scope", "id", "ids"].iter().any(|k| get(p, k).is_some()) {
+            return Err(bad(cmd, "childrenOf cannot be combined with scope, id or ids"));
+        }
+        let node = crate::params::id_of(parent).and_then(|id| doc.node(id)).ok_or_else(|| bad(cmd, "childrenOf: expected a layer in this document"))?;
+        return Ok(("children", node.children.clone()));
+    }
     let malformed = || bad(cmd, "ids: a list of layer ids (or id: one)");
     match (get(p, "ids"), get(p, "id")) {
         (Some(Value::Array(list)), _) if list.iter().all(|i| crate::params::id_of(i).is_some()) => {}
@@ -434,22 +458,86 @@ fn limit_param(p: &Value, key: &str, default: usize, max: usize) -> Result<usize
     }
 }
 
+/// Instance members have different node ids. Group by component and child position
+/// only to find candidates; share a field only after comparing its actual JSON value.
+fn instance_fields(nodes: &mut [Value], prefix: Option<&str>, visit: &mut impl FnMut(&str, &mut Value)) {
+    for (index, node) in nodes.iter_mut().enumerate() {
+        let key = node["explicit"]["mainComponent"].as_u64().map(|id| id.to_string()).or_else(|| prefix.map(|p| format!("{p}.{index}")));
+        if let Some(k) = key.as_deref() {
+            visit(k, node);
+        }
+        if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+            instance_fields(children, key.as_deref(), visit);
+        }
+    }
+}
+
+/// Definitions are local to this response. Keep every id and every instance override,
+/// including absence of a key. A partial branch never implies another instance's children.
+fn share_fields(nodes: &mut [Value]) -> Map<String, Value> {
+    let mut groups = BTreeMap::<String, (usize, Map<String, Value>)>::new();
+    instance_fields(nodes, None, &mut |key, node| {
+        let Some(fields) = node["explicit"].as_object() else { return };
+        if let Some((count, common)) = groups.get_mut(key) {
+            *count += 1;
+            common.retain(|k, v| fields.get(k) == Some(v));
+        } else {
+            groups.insert(key.to_owned(), (1, fields.clone()));
+        }
+    });
+    let defs: Map<String, Value> = groups
+        .into_iter()
+        .filter(|(_, (count, shared))| *count > 1 && !shared.is_empty())
+        .map(|(key, (_, shared))| (key, Value::Object(shared)))
+        .collect();
+    instance_fields(nodes, None, &mut |key, node| {
+        if let Some(shared) = defs.get(key).and_then(Value::as_object)
+            && let Some(fields) = node["explicit"].as_object_mut()
+        {
+            fields.retain(|k, _| !shared.contains_key(k));
+            node["definition"] = json!(key);
+        }
+    });
+    defs
+}
+
+fn page_number(p: &Value, key: &str, default: usize) -> Result<usize> {
+    let Some(value) = get(p, key) else { return Ok(default) };
+    value.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| bad("inspect.designContext", format!("{key}: expected a nonnegative integer")))
+}
+
 fn design_context(s: &mut Session, p: &Value) -> Result<Value> {
-    let (source, ids) = roots(s, p)?;
+    let (source, all) = roots(s, p)?;
+    let compact = match get(p, "compact") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(bad("inspect.designContext", "compact: expected a boolean")),
+    };
+    let offset = page_number(p, "offset", 0)?.min(all.len());
+    let limit = page_number(p, "limit", all.len().max(1))?;
+    if limit == 0 {
+        return Err(bad("inspect.designContext", "limit: expected a positive integer"));
+    }
+    let paged = compact || ["limit", "offset", "childrenOf"].iter().any(|k| get(p, k).is_some());
+    let ids = &all[offset..offset.saturating_add(limit).min(all.len())];
     let depth = limit_param(p, "depth", DEFAULT_DEPTH, MAX_DEPTH)?;
     let cap = limit_param(p, "maxNodes", DEFAULT_NODES, MAX_NODES)?.max(1);
     let doc = s.doc()?;
-    let mut used = Used::default();
+    let mut used = Used { compact, ..Default::default() };
     let mut nodes = Vec::new();
-    for id in &ids {
+    for id in ids {
         if used.nodes >= cap {
-            used.left_out += 1;
-            continue;
+            break;
         }
         nodes.extend(layer(doc, *id, depth, cap, &mut used));
     }
+    let next = offset + nodes.len();
+    used.left_out += all.len() - next;
+    // Do not attach unreturned root ids, responsive rules and assets to a small page.
+    let ids = if paged { &ids[..nodes.len()] } else { ids };
+    let definitions = compact.then(|| share_fields(&mut nodes));
     // Only what the designer stated about other sizes; without it, the gap is named.
-    let responsive = crate::responsive::context(doc, &ids);
+    let responsive = crate::responsive::context(doc, ids);
     let mut missing = Vec::new();
     if responsive["explicit"] != true {
         missing.push(json!({"what": "responsive behaviour", "why": "the file stores no breakpoints: sizes are as designed here, and constraints, sizing and annotations are all it says about other widths"}));
@@ -461,7 +549,7 @@ fn design_context(s: &mut Session, p: &Value) -> Result<Value> {
     let fonts = fonts(&used.fonts);
     let page = doc.node(s.page()?).map(|n| n.name.clone());
     // The assets of the layers returned: a smaller tree means a smaller list.
-    let found = crate::devinspect::assets(doc, &ids);
+    let found = crate::devinspect::assets(doc, ids);
     let assets: Vec<&crate::devinspect::Asset> = found.iter().filter(|a| used.placed.contains(&a.id)).collect();
     let assets_left_out = found.len() - assets.len();
     let mut out = json!({
@@ -477,8 +565,19 @@ fn design_context(s: &mut Session, p: &Value) -> Result<Value> {
         "responsive": responsive,
         "missing": missing,
     });
+    if let Some(defs) = definitions {
+        out["definitions"] = Value::Object(defs);
+        out["compact"] = json!(true);
+    }
+    if paged {
+        out["target"]["offset"] = json!(offset);
+        out["target"]["total"] = json!(all.len());
+    }
+    if next < all.len() {
+        out["target"]["nextOffset"] = json!(next);
+    }
     if used.left_out > 0 || used.cut_by_depth {
-        out["truncated"] = json!({"layersLeftOut": used.left_out, "assetsLeftOut": assets_left_out, "depth": used.cut_by_depth, "maxNodes": cap, "hint": "call again with the ids of the parts you need"});
+        out["truncated"] = json!({"layersLeftOut": used.left_out, "assetsLeftOut": assets_left_out, "depth": used.cut_by_depth, "maxNodes": cap, "hint": "repeat with offset=target.nextOffset for more roots; for omitted children call with childrenOf=node.id and offset=node.childrenOffset"});
     }
     if !complete {
         out["truncated"]["variables"] =
@@ -491,7 +590,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![spec!(
         "inspect.designContext",
         "Design context",
-        "{ids? | id? (those layers), scope?: selection|page|document (default the selection, or the page with nothing selected), depth? (default 32), maxNodes? (default 2000)}  everything needed to build them, in one read  → {version, document, target {source, ids, layers}, nodes [{id, name, type, explicit, derived?, tokens?, unsupported? [{property, why}], code?, children?, childCount?}], variables, styles, components, fonts, assets, responsive {explicit, versions, rules, truncated?}, missing [{what, why}], truncated?}",
+        "{ids? | id? (those layers), scope?: selection|page|document (default the selection, or the page with nothing selected), childrenOf? (parent id, use without scope or ids), offset? (0-based root index), limit? (positive root count), compact? (omit absolute bounds and share repeated instance fields via definitions), depth? (default 32), maxNodes? (default 2000)}  everything needed to build them, in one read  → {version, document, target {source, ids, layers, nextOffset?}, definitions?, nodes [{id, name, type, definition?, childrenOffset?, explicit, derived?, tokens?, unsupported? [{property, why}], code?, children?, childCount?}], variables, styles, components, fonts, assets, responsive {explicit, versions, rules, truncated?}, missing [{what, why}], truncated?}",
         false,
         design_context
     )]

@@ -13,11 +13,50 @@ pub(crate) struct Subset {
     pub reverse: HashMap<u32, Option<char>>,
 }
 
+// Some generators append cmap and OS/2 out of order, or spell OS/2 as
+// os/2. Readers that binary-search the directory can then miss entire runs.
+// Repack only malformed TrueType directories, retaining the original fsType.
+fn normalize_tables(data: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
+    use std::borrow::Cow;
+    use write_fonts::{FontBuilder, types::Tag};
+    if !data.starts_with(&[0, 1, 0, 0]) && !data.starts_with(b"true") {
+        return Some(Cow::Borrowed(data));
+    }
+    let n = usize::from(u16::from_be_bytes(data.get(4..6)?.try_into().ok()?));
+    let end = 12 + 16 * n;
+    let (records, _) = data.get(12..end)?.as_chunks::<16>();
+    if records.windows(2).all(|r| r[0][..4] < r[1][..4])
+        && !records.iter().any(|r| &r[..4] == b"os/2")
+    {
+        return Some(Cow::Borrowed(data));
+    }
+    let mut builder = FontBuilder::new();
+    let mut tags = std::collections::HashSet::new();
+    let mut total = end;
+    for record in records {
+        let mut tag: [u8; 4] = record[..4].try_into().ok()?;
+        if &tag == b"os/2" {
+            tag = *b"OS/2";
+        }
+        let offset = u32::from_be_bytes(record[8..12].try_into().ok()?) as usize;
+        let len = u32::from_be_bytes(record[12..16].try_into().ok()?) as usize;
+        total = total.checked_add(len.checked_add(3)? & !3)?;
+        if total > MAX || offset < end || !tags.insert(tag) || (&tag == b"head" && len < 54) {
+            return None;
+        }
+        builder.add_raw(Tag::new(&tag), data.get(offset..offset.checked_add(len)?)?);
+    }
+    Some(Cow::Owned(builder.build()))
+}
+
 fn editable(data: &[u8]) -> Option<()> {
     // Reject restricted, preview-only and bitmap-only embedding.
     let n = u16::from_be_bytes(data.get(4..6)?.try_into().ok()?) as usize;
     for table in data.get(12..12 + 16 * n)?.chunks_exact(16) {
         if &table[..4] == b"OS/2" {
+            if u32::from_be_bytes(table[12..16].try_into().ok()?) < 10 {
+                return None;
+            }
             let i = u32::from_be_bytes(table[8..12].try_into().ok()?) as usize + 8;
             let flags = u16::from_be_bytes(data.get(i..i + 2)?.try_into().ok()?);
             return (flags & 0x306 == 0).then_some(());
@@ -33,8 +72,12 @@ pub(crate) fn subset(data: &[u8]) -> Option<Subset> {
     if data.len() > MAX {
         return None;
     }
+    let normalized = normalize_tables(data)?;
+    register(&normalized, family(&normalized))
+}
+
+fn register(data: &[u8], family: String) -> Option<Subset> {
     editable(data)?;
-    let family = family(data);
     let face = if let Some(f) = fontdb::find_face(&family, "Regular").filter(|f| f.bytes.data() == data) {
         f
     } else {
@@ -79,7 +122,10 @@ pub(crate) fn restore(doc: &Document) {
                 break;
             }
             if family(&bytes) == name {
-                let _ = subset(&bytes);
+                // Older documents reference the pre-normalization hash.
+                if let Some(data) = normalize_tables(&bytes) {
+                    let _ = register(&data, name.to_owned());
+                }
                 break;
             }
         }
@@ -167,4 +213,35 @@ fn only_unambiguous_pairs_survive() {
         r.record(c, g);
     }
     assert_eq!(r.pairs().collect::<Vec<_>>(), vec![('a', 7)]);
+}
+
+#[test]
+fn normalize_pdf_font_directory_without_relaxing_embedding_rights() {
+    use std::borrow::Cow;
+    fn fixture(flags: u16) -> Vec<u8> {
+        let mut bytes = vec![0; 56];
+        bytes[1] = 1;
+        bytes[5] = 2;
+        bytes[12..16].copy_from_slice(b"cmap");
+        bytes[23] = 44;
+        bytes[27] = 2;
+        bytes[28..32].copy_from_slice(b"os/2");
+        bytes[39] = 46;
+        bytes[43] = 10;
+        bytes[54..56].copy_from_slice(&flags.to_be_bytes());
+        bytes
+    }
+    let font = fixture(8);
+    let repaired = normalize_tables(&font).unwrap();
+    assert_eq!(&repaired[12..16], b"OS/2");
+    assert_eq!(&repaired[28..32], b"cmap");
+    assert!(editable(&repaired).is_some());
+    assert!(matches!(normalize_tables(&repaired), Some(Cow::Borrowed(_))));
+    for flags in [2, 4, 0x100, 0x200] {
+        assert!(editable(&normalize_tables(&fixture(flags)).unwrap()).is_none());
+    }
+    assert!(normalize_tables(&font[..55]).is_none());
+    let mut duplicate = font;
+    duplicate[12..16].copy_from_slice(b"OS/2");
+    assert!(normalize_tables(&duplicate).is_none());
 }

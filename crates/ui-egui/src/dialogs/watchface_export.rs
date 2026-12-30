@@ -43,7 +43,7 @@ pub(crate) struct WatchfaceExportState {
     stamp: ExportStamp,
     phase: Phase,
 }
-pub(super) fn begin(app: &mut FigApp) -> bool {
+pub(crate) fn begin(app: &mut FigApp) -> bool {
     if app.services.downloads() || file_access::automated() {
         app.toast(tr("Watchface resource export requires native user input."));
         return false;

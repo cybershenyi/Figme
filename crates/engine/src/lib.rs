@@ -153,6 +153,10 @@ type PendingEvent = (String, String, Option<String>, Option<std::path::PathBuf>,
 
 /// The editing session: open documents, the current tool, clipboard and prefs.
 pub struct Session {
+    /// A just-finished desktop trace, consumed by the ordinary undoable image command.
+    /// Interactive desktop import only. Headless clients preserve original outlines.
+    pub pdf_font_prompt: Option<fn(&str, &str) -> bool>,
+    prepared_vector: Option<cmd::image::vectorize::Prepared>,
     pub docs: Vec<DocState>,
     pub active: usize,
     /// Explicit file-selection revision; command rollback restores it along with the selection.

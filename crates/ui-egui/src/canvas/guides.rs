@@ -87,7 +87,7 @@ fn page_line(app: &FigApp, g: &Placed) -> Option<(bool, f64)> {
 }
 
 /// The top-level frame of the selection, if any.
-fn selected_frame(app: &FigApp) -> Option<NodeId> {
+pub(crate) fn selected_frame(app: &FigApp) -> Option<NodeId> {
     let ds = app.session.ds().ok()?;
     ds.selection.first().and_then(|i| ds.doc.top_level_frame(*i))
 }
@@ -255,6 +255,11 @@ pub fn input(app: &mut FigApp, ctx: &egui::Context, pos: Pos2) -> bool {
     let in_left = pos.x < r.min.x + RULER && pos.y > r.min.y + RULER;
     if in_top || in_left {
         ctx.set_cursor_icon(cursor(in_left));
+        if ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Secondary)) {
+            app.ui.context_menu = Some((pos, Vec::new()));
+            app.ui.context_menu_shown = false;
+            return true;
+        }
         if pressed {
             let frame = selected_frame(app);
             ctx.data_mut(|d| d.insert_temp(drag_id(), GuideDrag::New { vertical: in_left, frame }));
@@ -331,6 +336,38 @@ pub fn end_released(app: &mut FigApp, ctx: &egui::Context) {
     }
 }
 
+pub(crate) fn ruler_axis(app: &FigApp, pos: Pos2) -> Option<bool> {
+    let r = app.canvas.rect;
+    if !rulers_on(app) || !r.contains(pos) { return None; }
+    let left = pos.x < r.left() + RULER;
+    let top = pos.y < r.top() + RULER;
+    (left != top).then_some(left)
+}
+
+// Clip the ray before dashing. A zoomed frame may extend millions of points offscreen.
+fn extensions(painter: &egui::Painter, r: Rect, [a,b]: [Pos2;2]) {
+    for (origin, end) in [(a,b),(b,a)] {
+        let d = origin - end;
+        if !d.is_finite() || d.length_sq() < 0.01 { continue; }
+        let d = d.normalized();
+        let mut start = 0.0_f32;
+        let mut stop = f32::INFINITY;
+        for (p,v,lo,hi) in [(origin.x,d.x,r.left(),r.right()), (origin.y,d.y,r.top(),r.bottom())] {
+            if v.abs() < 1e-6 {
+                if p < lo || p > hi { stop = 0.; }
+            } else {
+                let (t,u) = ((lo-p)/v,(hi-p)/v);
+                start = start.max(t.min(u));
+                stop = stop.min(t.max(u));
+            }
+        }
+        if stop > start && stop - start <= r.size().length()+1.0 {
+            let line = [origin + d*start,origin + d*stop];
+            painter.extend(egui::Shape::dashed_line(&line, Stroke::new(1., GUIDE), 4., 4.));
+        }
+    }
+}
+
 /// Draw the page's and its frames' guides (under the rulers) and the one being dragged with its
 /// position.
 pub fn draw(app: &FigApp, painter: &egui::Painter) {
@@ -352,12 +389,21 @@ pub fn draw(app: &FigApp, painter: &egui::Painter) {
         }
         let hovered = hover == Some(g) || selected == Some((g.owner, g.index));
         painter.line_segment(segment(app, &g, r), Stroke::new(if hovered { 2.0 } else { 1.0 }, GUIDE));
+        if hover == Some(g) && g.line.is_some() {
+            extensions(painter, r, segment(app, &g, r));
+        }
         if hovered {
             label(app, painter, r, &g);
         }
     }
     if let Some(g) = ctx.data(|d| d.get_temp::<Placed>(preview_id())) {
-        painter.line_segment(segment(app, &g, r), Stroke::new(1.0, GUIDE));
+        let line = segment(app, &g, r);
+        if g.line.is_some() {
+            extensions(painter, r, line);
+            painter.line_segment(line, Stroke::new(1., GUIDE));
+        } else {
+            painter.extend(egui::Shape::dashed_line(&line, Stroke::new(1., GUIDE), 4., 4.));
+        }
         label(app, painter, r, &g);
     }
 }

@@ -104,7 +104,7 @@ pub struct Sink {
 /// started with, when it was started with any, as before; the forwarder knows which, so it checks
 /// them against the roots `figcraft-cli mcp` sends.
 pub fn link(settings_dir: Option<PathBuf>, switch: AgentSwitch, own_roots: Option<Arc<Roots>>, sink: Sink) -> Agents {
-    let version = format!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"));
+    let version = format!("{APP_NAME} {}", match option_env!("FIGME_BETA_VERSION") { Some(v) => v, None => env!("CARGO_PKG_VERSION") });
     let forward = move |requests, folders: Folders| -> Option<Box<dyn std::any::Any>> {
         let own_roots = own_roots.clone();
         let roots = move || Some(own_roots.clone().unwrap_or_else(|| folders.lock().unwrap_or_else(PoisonError::into_inner).clone()));

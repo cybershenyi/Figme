@@ -186,6 +186,7 @@ icons! {
     Branch,
     Eraser,
     /// Variable width: a stroke swelling in the middle with a width handle above and below.
+    SmoothBrush,
     VariableWidth,
     /// Shape builder: merge regions (and the tool).
     ShapeBuilder,

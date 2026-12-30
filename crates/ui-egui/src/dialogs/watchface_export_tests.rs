@@ -87,6 +87,18 @@ fn native_export_dialog_has_real_watchface_row_and_click_opens_setup() {
     assert!(!u.app.ui.export_preview);
 }
 #[test]
+fn matching_pair_opens_watchface_setup_from_design_sidebar() {
+    let (s, _, _) = session();
+    let mut u = crate::layers_drag_tests::Ui::new(s);
+    u.screen.y = 1400.;
+    let labels = crate::export_preview_tests::labelled(&mut u);
+    let row = labels.iter().find(|(label, _)| label.contains("HWHD09")).expect("sidebar export button").1;
+    crate::export_preview_tests::click(&mut u, row);
+    assert!(u.app.ui.watchface_open);
+    assert!(matches!(u.app.watchface_export.as_ref().map(|s| &s.phase), Some(Phase::Setup(_))));
+}
+
+#[test]
 fn direct_person_launch_allowed_synthetic_not_allowed_and_no_duplicate() {
     let (s, _, _) = session();
     let mut app = FigApp::new(s, Box::new(Pick(None)));

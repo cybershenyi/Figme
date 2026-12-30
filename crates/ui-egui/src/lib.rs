@@ -39,6 +39,8 @@ pub mod icons;
 pub mod live;
 pub mod menus;
 mod personal;
+mod vectorize;
+mod plain_background;
 pub mod motion;
 pub mod notices;
 mod packed;
@@ -724,6 +726,8 @@ pub struct UiState {
     pub(crate) repair: Option<repair::Tool>,
     pub(crate) actions: actions::Panel,
     pub(crate) personal:Option<personal::Tool>,
+    pub(crate) vectorize: Option<vectorize::Dialog>,
+    pub(crate) plain_background: Option<plain_background::Settings>,
     /// The widths asked for the side panels (a drag of their edge; [`fit_panels`] gives what a
     /// small window draws).
     pub left_width: f32,
@@ -1184,7 +1188,7 @@ impl Default for UiState {
             export_thumb: false,
             zoom_menu: false,
             find: None,
-            personal:None,batch_rename: None,
+            vectorize: None, plain_background: None, personal:None,batch_rename: None,
             left_collapsed: false,
             nav_bar_out: false,
             nav_bar_focus: false,

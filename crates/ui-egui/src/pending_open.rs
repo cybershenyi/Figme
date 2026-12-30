@@ -48,6 +48,28 @@ pub(crate) fn open_dropped(app: &mut FigApp, f: &egui::DroppedFileHandle) {
     app.ui.pending_opens.push(PendingOpen { label: name, params, command: "file.open", target: None, read, opened: None });
 }
 
+/// Keep fast local opens immediate. Large, complex documents get a painted card before decoding.
+/// A following file stays in the same queue so a multi-open preserves the Finder order.
+pub fn open_document(app: &mut FigApp, params: Value, recent: bool) {
+    let command = if recent { "file.openRecent" } else { "file.open" };
+    if recent && params.get("path").is_none() {
+        app.run_user(command, params);
+        return;
+    }
+    let path = params["path"].as_str().map(std::path::Path::new);
+    let name = path.and_then(|p| p.file_name()?.to_str()).or_else(|| params["name"].as_str()).unwrap_or_default();
+    let heavy = std::path::Path::new(name).extension().and_then(|x| x.to_str())
+        .is_some_and(|x| ["ai","pdf","vectorcraft","cdr"].iter().any(|ext| x.eq_ignore_ascii_case(ext)))
+        || path.and_then(|p| p.metadata().ok()).is_some_and(|meta| meta.len() >= 4 * 1024 * 1024)
+        || params["data"].as_str().is_some_and(|s| s.len() >= 5 * 1024 * 1024);
+    if heavy || !app.ui.pending_opens.is_empty() {
+        app.ui.pending_opens.push(PendingOpen {label:name.into(),params,command,target:None,read:None,opened:None});
+        if let Some(ctx) = &app.ui_context {ctx.request_repaint();}
+    } else if app.run_user(command,params).is_some_and(|v| !recent || v.get("index").is_some()) {
+        app.ui.home = false;
+    }
+}
+
 fn run_pending(app: &mut FigApp, pending: PendingOpen) -> Option<Value> {
     let target = match pending.target {
         Some(target) => target,
@@ -156,11 +178,11 @@ pub fn pending_opens(app: &mut FigApp, ctx: &egui::Context) {
             let page = pending.target.as_ref().map(|t| (t.uid, t.page));
             let opened = pending.opened.take();
             let result = run_pending(app, pending);
-            if result.is_some() && command == "file.open" {
+            if result.as_ref().is_some_and(|r| command == "file.open" || (command == "file.openRecent" && r.get("index").is_some())) {
                 app.ui.home = false;
             }
             if let Some(opened) = opened {
-                let index = result.as_ref().filter(|_| command == "file.open").and_then(|r| r.get("index")?.as_u64());
+                let index = result.as_ref().filter(|_| matches!(command, "file.open" | "file.openRecent")).and_then(|r| r.get("index")?.as_u64());
                 let uid = index.and_then(|i| app.session.docs.get(usize::try_from(i).ok()?)).map(|d| d.uid);
                 opened(app, uid);
             }

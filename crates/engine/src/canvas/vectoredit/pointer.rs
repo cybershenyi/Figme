@@ -99,6 +99,7 @@ pub(crate) enum VGesture {
     Paint {
         stamps: Vec<Point>,
     },
+    Smooth { net: Arc<VectorNetwork>, last: Point, radius: f64 },
     /// Eraser: the network with the stroke so far erased from it (as at the press, before the
     /// layer re-fits), the last stamp (local point) and the brush radius (local units). Each move
     /// erases only its new stamps from it, so a long stroke costs no more per move than a short one.
@@ -197,8 +198,8 @@ fn erase_all(net: &mut VectorNetwork, stamps: &[Point], radius: f64) -> bool {
     stamps.iter().fold(false, |acc, c| ops::erase(net, *c, radius) | acc)
 }
 
-/// The layer `id` with the network the eraser left (the gesture's preview).
-fn show_erased(s: &mut Session, id: NodeId, erased: &VectorNetwork) -> Result<()> {
+/// The layer `id` with the network the brush left (the gesture's preview).
+fn preview_brush(s: &mut Session, id: NodeId, erased: &VectorNetwork) -> Result<()> {
     s.preview(|doc, _| edit(doc, id, |net| *net = erased.clone()))
 }
 
@@ -552,7 +553,11 @@ impl Session {
         ov.face.clear();
         ov.rubber = None;
         ov.guides.clear();
-        ov.brush = (ve.tool == VTool::Eraser).then(|| [ev.x, ev.y, ERASER_PX / ev.zoom.max(1e-6)]);
+        ov.brush = match ve.tool {
+            VTool::Smooth => Some([ev.x,ev.y,18. / ev.zoom.max(1e-6)]),
+            VTool::Eraser => Some([ev.x,ev.y,ERASER_PX / ev.zoom.max(1e-6)]),
+            _ => None,
+        };
         // What a press here would do (see `vector_down`).
         ov.cursor = match (ve.tool, h) {
             (VTool::Bend, _) => Cursor::Pen(PenCursor::Bend),
@@ -1043,6 +1048,16 @@ impl Session {
                 self.preview(|doc, _| super::paint_all(doc, id, &st).map(|_| ())).ok();
                 self.vgesture(VGesture::Paint { stamps });
             }
+            VTool::Smooth => {
+                let radius = 18. / ev.zoom.max(1e-6) / w.determinant().abs().sqrt().max(1e-9);
+                let last = w.inverse() * ev.p();
+                let Some(mut net) = network(&doc,id).cloned() else { return Ok(true) };
+                self.begin_interaction("Smooth brush")?;
+                if super::polish::stroke(&mut net,last,last,radius) {
+                    preview_brush(self,id,&net)?;
+                }
+                self.vgesture(VGesture::Smooth { net:Arc::new(net),last,radius });
+            }
             VTool::Eraser => {
                 let scale = w.determinant().abs().sqrt().max(1e-9);
                 let radius = ERASER_PX / ev.zoom.max(1e-6) / scale;
@@ -1050,7 +1065,7 @@ impl Session {
                 let Some(mut erased) = network(&doc, id).cloned() else { return Ok(true) };
                 self.begin_interaction("Eraser")?;
                 ops::erase(&mut erased, last, radius);
-                show_erased(self, id, &erased)?;
+                preview_brush(self, id, &erased)?;
                 set_state(self, |e| {
                     e.vertices.clear();
                     e.segments.clear();
@@ -1243,6 +1258,14 @@ impl Session {
                 self.select_parts(&base, |doc, id| super::vertices_in_polygon(doc, id, &points), true)?;
                 self.vgesture(VGesture::Lasso { points, base });
             }
+            VGesture::Smooth { mut net, last, radius } => {
+                self.tool.overlay.brush = Some([ev.x,ev.y,18. / ev.zoom.max(1e-6)]);
+                if (lp-last).hypot() < radius*0.12 { return Ok(()); }
+                if super::polish::stroke(Arc::make_mut(&mut net),last,lp,radius) {
+                    preview_brush(self,id,&net)?;
+                }
+                self.vgesture(VGesture::Smooth {net,last:lp,radius});
+            }
             VGesture::Erase { mut erased, last, radius } => {
                 self.tool.overlay.brush = Some([ev.x, ev.y, ERASER_PX / ev.zoom.max(1e-6)]);
                 // Stamps a third of the brush apart, filling gaps on fast strokes.
@@ -1253,7 +1276,7 @@ impl Session {
                 }
                 let stamps: Vec<Point> = (1..=n).map(|k| last.lerp(lp, k as f64 / n as f64)).collect();
                 if erase_all(Arc::make_mut(&mut erased), &stamps, radius) {
-                    show_erased(self, id, &erased)?;
+                    preview_brush(self, id, &erased)?;
                 }
                 self.vgesture(VGesture::Erase { erased, last: lp, radius });
             }
@@ -1372,7 +1395,7 @@ impl Session {
                     e.activate(id);
                 }
             })?,
-            VGesture::Erase { .. } | VGesture::Paint { .. } => self.commit_interaction()?,
+            VGesture::Smooth { .. } | VGesture::Erase { .. } | VGesture::Paint { .. } => self.commit_interaction()?,
             VGesture::BoxScale { pick, .. } => self.box_scale_up(pick)?,
             VGesture::Cut { start, hit } => self.cut_up(ve, start, hit, ev)?,
             VGesture::Width(g) => self.width_up(g)?,

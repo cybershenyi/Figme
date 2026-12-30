@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub fn width(rect: Rect) -> f32 {
-    if rect.width() >= 900. && !cfg!(target_arch = "wasm32") { if cfg!(target_os = "macos") { 222. } else { 124. } } else { 0. }
+    if rect.width() >= 900. && !cfg!(target_arch = "wasm32") { if cfg!(target_os = "macos") { 282. } else { 184. } } else { 0. }
 }
 #[derive(Default)]
 struct Sample {
@@ -89,14 +89,17 @@ pub fn draw(app: &FigApp, ui: &mut Ui, r: Rect, t: &Tokens) {
     };
     if !app.ui.home && app.session.ds().is_ok() {
         let empty = if current.is_none() {
-            if zh { "未保存" } else { "Unsaved" }
+            "—"
         } else if data.path == current {
             "—"
         } else {
             "…"
         };
         let size = if current.is_some() && data.path == current { data.size } else { None };
-        field(r.left(), if zh { "文件" } else { "File" }, size, empty);
+        let saved = current.is_some() && app.session.ds().is_ok_and(|d| !d.is_dirty());
+        let status = match (zh,saved) {(true,true)=>"已保存",(true,false)=>"未保存",(false,true)=>"Saved",_=>"Unsaved"};
+        painter.text(egui::pos2(r.left(),r.center().y),Align2::LEFT_CENTER,status,regular(11.),t.text_secondary);
+        field(r.left()+60., if zh { "文件" } else { "File" }, size, empty);
     }
     if let Some(n) = data.rss {
         if !app.ui.home && app.session.ds().is_ok() {

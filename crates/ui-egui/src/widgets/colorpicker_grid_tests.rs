@@ -59,7 +59,9 @@ fn scroll_panel(u: &mut Ui, delta: f32) {
         phase: egui::TouchPhase::Move,
         modifiers: Modifiers::NONE,
     };
-    u.frame(vec![Event::PointerMoved(egui::pos2(1300.0, 500.0)), wheel]);
+    // Scroll in the panel gutter so the wheel cannot edit a numeric field.
+    u.frame(vec![Event::PointerMoved(egui::pos2(u.screen.x - 10.0, 500.0))]);
+    u.frame(vec![wheel]);
     for _ in 0..30 {
         u.frame(vec![]);
     }

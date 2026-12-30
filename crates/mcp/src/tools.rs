@@ -307,10 +307,14 @@ fn tools() -> Vec<Value> {
         tool(
             "design_context",
             "Design context",
-            "Everything needed to build a design, in one read: the selection (or `ids`, or `scope`) as a tree where each layer separates `explicit` values the designer set, `derived` ones layout worked out and `unsupported` ones CSS can't say directly, plus the variables, styles, components, fonts and assets it uses and what the design leaves `missing`. Implement connected instances with their `code`, never by rebuilding their layers. Large trees come back with `truncated`: ask again for the parts you need.",
+            "Everything needed to build a design, in one read: the selection (or `ids`, or `scope`) as a tree where each layer separates `explicit` values the designer set, `derived` ones layout worked out and `unsupported` ones CSS can't say directly, plus the variables, styles, components, fonts and assets it uses and what the design leaves `missing`. Implement connected instances with their `code`, never by rebuilding their layers. For a large file use compact with limit and depth 0. Repeat with offset=target.nextOffset for more roots. For a partial node use childrenOf with its childrenOffset. In compact mode merge definitions[node.definition] into node.explicit.",
             obj(
                 json!({
                     "ids": ids_schema("Layers (default the selection)"),
+                    "compact": boolean("Skip absolute bounds and unused layout fields, share repeated component properties in definitions"),
+                    "childrenOf": id_schema("Read the direct children of this parent as roots, instead of ids or scope"),
+                    "offset": int("First root to read, zero-based (default 0)"),
+                    "limit": int("Maximum root count to return, at least 1"),
                     "scope": {"type": "string", "enum": ["selection", "page", "document"], "description": "What to read without ids (default the selection, or the page when nothing is selected)"},
                     "depth": int("How deep the tree goes (default 32)"),
                     "maxNodes": int("Most layers in the tree (default 2000)"),

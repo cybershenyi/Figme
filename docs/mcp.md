@@ -547,13 +547,19 @@ whatever FigCraft's settings say, as above.
   like a resize they set a fixed size and let go of a size bound to a variable. They refuse a text
   layer (its box follows its text), a box its auto layout won't let it take (a minimum or maximum
   size) and a ratio too far out to draw, and then change nothing.
-  `image.vectorize {ids?, colors? (1–32, default 8), detail? (0–1, default 0.5), keepOriginal?}`
-  traces each layer's visible image fills, as they draw in its box, into a group of filled vector
-  layers in its place, one per colour, the largest area at the bottom and each reaching under the
-  ones above it; transparent areas get none, and colours of under half a percent of the pixels (the
-  blend along an edge) go to the nearest one kept. `detail` traces more pixels, keeps smaller
-  specks and holds outlines closer to them. The layer is replaced, or hidden under the result with
-  `keepOriginal`; one undo step. Returns `{ids}` (the groups), which become the selection.
+  `image.vectorize {ids?, colors?, mode?, threshold?, detail?, smoothness?, original?, keepOriginal?}`
+  traces visible image fills into editable vector groups. Colour mode (`mode: "color"`) accepts
+  1–64 colours (default 8). In `"mono"` mode, `threshold` sets the maximum luminance to trace.
+  Transparent areas stay clear. `detail` controls how closely the outlines follow the pixels.
+  `smoothness` adjusts curve fitting. These three controls range from 0 to 1 and default to 0.5.
+  Set `original` to `"hide"`, `"keep"` or `"remove"`. The dialog starts with Hide selected.
+  For compatibility the command defaults to Remove, or Hide when the legacy `keepOriginal`
+  flag is true. The returned group `{ids}` become the selection. Undo restores the originals.
+  `image.removeBackground {ids?, index?, tolerance?, holes?}` samples the border of the top
+  visible image fill or a specified fill. Tolerance ranges from 0 to 1 and defaults to 0.08.
+  Use `holes: false` to keep enclosed patches of the background colour. By default they are
+  cleared too. This works on still images up to 40 MP, preserves crops and adjustments,
+  and returns the number of changed layers in `{changed}`.
   `image.editInPhotoCraft {ids? (one layer), index?, path?}` (Edit in PhotoCraft) writes the
   layer's top image fill (or fill `index`) as its original file to `path` (default a new file in
   a `FigCraft image edits` folder only this user can reach: the temporary folder, or on Linux and the BSDs the runtime folder (`XDG_RUNTIME_DIR`) or `~/.cache`, which the write root must allow) and links the file to that fill;
@@ -960,7 +966,7 @@ a later step can use `{"$step": 0, "field": "ids/0"}` to target the first match.
 | `inspect_document {depth, allPages, fields?, outline?}` | The document as JSON (its `id`, layer tree, styles, selection, history); `fields` selects layer properties, `outline: true` gives a compact tree (below). The tools that act on a document also take `document` (see Naming the document below). |
 | `get_node {id, depth, fields?, outline?}` | One layer as JSON; takes the same `fields` and `outline` options; `pluginData` (`{key: value}`, values as strings) when the layer or page has layer data written with `set_properties {props: {pluginData}}`. |
 | `design_documents {id?}` | The file's design-language documents: every Markdown document layer on every page, nested ones included, as `{documents: [{id, name, page, markdown}]}` with each source whole, however deeply nested; the guideline documents of enabled libraries follow as `{library, name, markdown}`; `id` reads one of the file's as `{documents: [{id, name, markdown}]}` (an error when it is no document). See [Markdown documents](#markdown-documents). |
-| `design_context {ids?, scope?, depth?, maxNodes?, maxBytes?}` | Everything needed to build a design in one read: see [Design context](#design-context). |
+| `design_context {ids?, scope?, childrenOf?, offset?, limit?, compact?, depth?, maxNodes?, maxBytes?}` | Everything needed to build a design in one read: see [Design context](#design-context). |
 | `export_assets {ids?, dir?, dryRun?, fallback?}` | Write the selection's images and vectors into `dir` as files named by their content: see [Asset handoff](#asset-handoff). |
 | `compare_design {image, id?, density?, tolerance?}` | Compare a capture of the built page with a frame, on this computer: see [Visual verification](#visual-verification). |
 | `component_mappings {ids?, unmapped?, root?}` | Which code component each design component is: `import`, `name`, `source` (and `sourceFound` under `root`, default the server's folder), a ready `snippet`, `properties` with variants, and `values` that need translating. |
@@ -996,6 +1002,19 @@ a later step can use `{"$step": 0, "field": "ids/0"}` to target the first match.
 | `responsive` | What the designer stated about other screen sizes, as `responsive.list` gives it for the target: `explicit`, `versions`, `rules`. Nothing is inferred from names or sizes |
 | `missing` | `{what, why}`: what the design doesn't specify. Says that the file stores no breakpoints unless `responsive` is `explicit` |
 | `truncated` | When `depth` or `maxNodes` cut the tree, or `maxBytes` made the tool ask for fewer layers: `layersLeftOut`, `assetsLeftOut`, `depth`, `maxNodes`; and `variables` when aliases went deeper than the 10,000 variables followed |
+
+For many artboards, start with `{"scope":"page","depth":0,"compact":true,"limit":50}`.
+Repeat with the same target and `offset` set to `target.nextOffset` until that field is absent.
+Offsets count roots, starting at zero. The first unread root can be earlier than the requested
+limit when the node or byte budget is reached. `target.total` counts all roots of the request.
+To resume a partially read layer, use `{"childrenOf":123,"offset":4}` with its actual id and
+`childrenOffset` in place of 123 and 4. This replaces `scope` or `ids`. Offsets describe the
+current layer order. Start again if the document or selection changes during a read.
+
+With `compact:true`, the result skips absolute bounds and irrelevant layout options. Repeated
+component instances and their children can reference properties shared within this response.
+For each node with a `definition`, start with `definitions[node.definition]` and overlay the
+node's `explicit` fields. Every layer retains its own id. The default is the expanded form.
 
 Each layer in `nodes` has `id`, `name`, `type` and:
 
@@ -4049,3 +4068,8 @@ The end-to-end tests in `crates/mcp/tests/it/agent_tasks.rs` are worked examples
 (auto layout, a card built in one batch with step references, components and overrides, gradients
 and shadows, paint styles, Light/Dark variables, align/distribute/group, boolean subtract + flatten,
 export, undo/redo, drawing with tools).
+
+### Figme desktop brush and guides
+
+* After `vector.edit.begin`, choose `vector.edit.tool {tool:"smooth"}` for manual strokes or call `vector.edit.smoothBrush {points:[[10,20],[30,25]],radius:18}` on the active vector. Points and radius are in page units. Finish with `vector.edit.end`. Each brush stroke is one undo step.
+* `guide.clear {vertical:true}` removes vertical guides on the current page. Pass `vertical:false` for horizontal guides, or omit the direction for both. Use `frame` for frame-owned guides.

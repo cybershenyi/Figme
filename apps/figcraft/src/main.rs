@@ -440,7 +440,7 @@ fn main() -> eframe::Result {
     if !nightly && args.iter().any(|a| a == "--version" || a == "-V") {
         println!(
             "Figme {}{}",
-            env!("CARGO_PKG_VERSION"),
+            match option_env!("FIGME_BETA_VERSION") { Some(v) => v, None => env!("CARGO_PKG_VERSION") },
             option_env!("FIGCRAFT_BUILD_SHA").filter(|s| !s.is_empty()).map(|s| format!(" ({s})")).unwrap_or_default()
         );
         return Ok(());
@@ -537,6 +537,19 @@ fn main() -> eframe::Result {
         session.prefs_unsaved = true;
     }
     let mut fig = FigApp::new(session, Box::new(svc));
+    fig.session.pdf_font_prompt = Some(|name, family| {
+        let cn = figcraft_ui_egui::i18n::current_code().starts_with("zh");
+        let (title, keep, replace, message) = if cn {
+            ("PDF 字体缺失", "保留原状", "替换字体",
+             format!("无法完整使用 {name} 等字体。保留原状会将受影响的字形转为轮廓。替换将优先使用 {family} 等可用字体，文字可编辑，字形和间距可能变化。此选择适用于本次导入。"))
+        } else {
+            ("Missing PDF fonts", "Preserve appearance", "Replace fonts",
+             format!("Some glyphs in {name} or other fonts are unavailable. Preserve them as outlines or use available fonts such as {family} for editable text. Spacing may change. Applies to this import."))
+        };
+        matches!(rfd::MessageDialog::new().set_title(title).set_description(message)
+            .set_buttons(rfd::MessageButtons::OkCancelCustom(keep.into(), replace.into())).show(),
+            rfd::MessageDialogResult::Custom(label) if label == replace)
+    });
     if !nightly && port.is_none() && args.join.is_none()
         && let Some(dir) = services::config_dir()
     {

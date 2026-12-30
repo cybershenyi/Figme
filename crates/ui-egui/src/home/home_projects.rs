@@ -286,9 +286,31 @@ pub(crate) fn drag_file(ui: &Ui, resp: &Response, path: &str) {
     }
 }
 
+/// Observe the whole sidebar without installing a widget over its controls.
+/// Only internal file drags are accepted. Folder cards in the main pane still move files.
+pub(crate) fn favorite_drop(app: &mut FigApp, ui: &Ui, t: &Tokens, side: Rect) {
+    if !available() || !ui.rect_contains_pointer(side) {
+        return;
+    }
+    let Some(file) = egui::DragAndDrop::payload::<DraggedFile>(ui.ctx()) else { return };
+    let cue = crate::theme::accent_over_all(t, &[t.panel, t.hover, t.selected_row]);
+    ui.painter().rect_stroke(side.shrink(1.0), CornerRadius::same(6), Stroke::new(2.0, cue), StrokeKind::Inside);
+    let already = app.session.projects.is_favorite(&Favorite::File(file.0.clone()));
+    let label = if already { tr("Favorites") } else { tr("Add to favorites") };
+    let badge = Rect::from_center_size(side.center(), vec2(side.width() - 20.0, 32.0));
+    ui.painter().rect_filled(badge, CornerRadius::same(6), t.panel);
+    ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, label, semibold(12.0), cue);
+    if ui.input(|i| i.pointer.any_released()) {
+        egui::DragAndDrop::take_payload::<DraggedFile>(ui.ctx());
+        if !already {
+            app.run("projects.favorite", serde_json::json!({"path": file.0, "on": true}));
+        }
+    }
+}
+
 /// `resp` takes files dropped on it: lit while one is held over it, in the accent's shade that
 /// shows on each of its `grounds` (the fills painted under the border); the file dropped.
-fn dropped_on(ui: &Ui, t: &Tokens, resp: &Response, rect: Rect, grounds: &[Color32], radius: u8) -> Option<String> {
+pub(crate) fn dropped_on(ui: &Ui, t: &Tokens, resp: &Response, rect: Rect, grounds: &[Color32], radius: u8) -> Option<String> {
     if resp.dnd_hover_payload::<DraggedFile>().is_some() {
         let cue = crate::theme::accent_over_all(t, grounds);
         ui.painter().rect_stroke(rect, CornerRadius::same(radius), Stroke::new(2.0, cue), StrokeKind::Inside);
@@ -621,9 +643,6 @@ pub(crate) fn sidebar(app: &mut FigApp, ui: &mut Ui, t: &Tokens, area: Rect) {
                 ui.painter().text(pos2(fx(x + 34.0), r.center().y), start, text, regular(12.0), t.text);
                 match row {
                     Row::Folder(folder) => {
-                        if let Some(path) = dropped_on(ui, t, &resp, r, &[t.panel, t.hover, t.selected_row], 5) {
-                            action = Some(FolderAction::Drop(path, folder.id.clone()));
-                        }
                         if resp.clicked() {
                             action = Some(FolderAction::Open(folder.id.clone()));
                         }

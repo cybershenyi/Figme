@@ -326,7 +326,7 @@ fn the_file_menu_reopens_with_move_to_folder_closed() {
 }
 
 #[test]
-fn a_file_dragged_onto_a_folder_goes_in_it() {
+fn sidebar_folder_pins_the_file_without_moving_it() {
     let mut l = lib("drag");
     // Social Media in the sidebar's Favorites, to drop on.
     l.u.app.session.projects.set_favorite(&Favorite::Folder(l.social.clone()), true, 6).unwrap();
@@ -336,7 +336,27 @@ fn a_file_dragged_onto_a_folder_goes_in_it() {
     l.u.drag_to(from, to);
     l.u.button(to, false);
     settle(&mut l.u);
-    assert_eq!(l.u.app.session.projects.file(&l.brand).unwrap().folder.as_deref(), Some(l.social.as_str()));
+    assert!(l.u.app.session.projects.is_favorite(&Favorite::File(l.brand.clone())));
+    assert_eq!(l.u.app.session.projects.file(&l.brand).unwrap().folder.as_deref(), Some(l.northwind.as_str()));
+}
+
+#[test]
+fn sidebar_blank_space_pins_with_favorites_collapsed() {
+    let mut l = lib("sidebar-blank");
+    crate::home_projects::open_folder(&mut l.u.app, &l.northwind.clone());
+    l.u.app.ui.home_view.projects.favorites_closed = true;
+    for dark in [false, true] {
+        l.u.app.session.execute(if dark { "view.themeDark" } else { "view.themeLight" }, &serde_json::json!({})).unwrap();
+        let s = settle(&mut l.u);
+        let from = text_center(&s, "brand");
+        let to = Pos2::new(5.0, from.y);
+        l.u.drag_to(from, to);
+        assert!(has_text(&shapes(&mut l.u), if dark { "Favorites" } else { "Add to favorites" }));
+        l.u.button(to, false);
+        settle(&mut l.u);
+        let favorite = Favorite::File(l.brand.clone());
+        assert_eq!(l.u.app.session.projects.favorites.iter().filter(|f| **f == favorite).count(), 1);
+    }
 }
 
 #[test]
@@ -402,9 +422,14 @@ fn a_missing_file_offers_to_be_located_and_is_never_dropped() {
 }
 
 /// Preview images in the main content area (right of the sidebar).
-fn images(s: &[Shape]) -> usize {
+// Count file thumbnails only. The welcome page also paints branded textures.
+fn file_texture(ctx: &egui::Context, id: egui::TextureId) -> bool {
+    ctx.tex_manager().read().meta(id).is_some_and(|m| m.name.starts_with("recent-file:"))
+}
+
+fn images(ctx: &egui::Context, s: &[Shape]) -> usize {
     s.iter()
-        .filter(|s| matches!(s, Shape::Mesh(m) if m.texture_id != egui::TextureId::default() && m.vertices.iter().any(|v| v.pos.x > 240.0)))
+        .filter(|s| matches!(s, Shape::Mesh(m) if file_texture(ctx, m.texture_id) && m.vertices.iter().any(|v| v.pos.x > 240.0)))
         .count()
 }
 
@@ -424,15 +449,15 @@ fn give_picture(u: &mut Ui, path: &str) {
 fn a_folder_card_shows_the_pictures_of_its_files() {
     let mut l = lib("previews");
     let s = sidebar(&mut l.u, "All folders");
-    assert_eq!(images(&s), 0, "brand has no picture yet");
+    assert_eq!(images(&l.u.ctx, &s), 0, "brand has no picture yet");
     // brand gets a picture: NORTHWIND BUILDERS' card shows it; the empty Social Media shows none.
     give_picture(&mut l.u, &l.brand);
     let s = settle(&mut l.u);
-    assert_eq!(images(&s), 1, "the folder's file's picture is on its card");
+    assert_eq!(images(&l.u.ctx, &s), 1, "the folder's file's picture is on its card");
     // In the list there are no cards to show it on.
     l.u.app.session.prefs.home_views.insert("projects".into(), "list".into());
     let s = settle(&mut l.u);
-    assert_eq!(images(&s), 0);
+    assert_eq!(images(&l.u.ctx, &s), 0);
 }
 
 /// A folder card's pictures run from its start edge: mirrored, the first file's is on the right.
@@ -445,12 +470,13 @@ fn a_folder_cards_pictures_run_from_its_start_edge() {
     give_picture(&mut l.u, &brand);
     give_picture(&mut l.u, &post);
     // The pictures' textures on the page (off the sidebar), read from the left.
+    let ctx = l.u.ctx.clone();
     let order = |s: &[Shape], mirrored: bool| {
         let page = |x: f32| if mirrored { x < crate::mirror_tests::WINDOW_W - 240.0 } else { x > 240.0 };
         let mut at: Vec<(f32, egui::TextureId)> = s
             .iter()
             .filter_map(|s| match s {
-                Shape::Mesh(m) if m.texture_id != egui::TextureId::default() && m.vertices.iter().all(|v| page(v.pos.x)) => {
+                Shape::Mesh(m) if file_texture(&ctx, m.texture_id) && m.vertices.iter().all(|v| page(v.pos.x)) => {
                     Some((m.vertices[0].pos.x, m.texture_id))
                 }
                 _ => None,

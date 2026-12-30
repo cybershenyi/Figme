@@ -311,10 +311,31 @@ pub fn specs() -> Vec<CommandSpec> {
                 })
             }
         ),
-        spec!("guide.clear", "Remove all guides", "{frame? | page?}", true, |s, p| {
+        spec!("guide.clear", "Remove guides", "{frame? | page?, vertical?: bool} (omit direction for both)", true, |s, p| {
             let owner = guide_owner(s, "guide.clear", p)?;
-            s.doc_mut()?.get_mut(owner)?.guides_mut().clear();
-            ok()
+            let axis = boolean(p, "vertical");
+            if p.get("vertical").is_some() && axis.is_none() {
+                return Err(bad("guide.clear", "vertical must be a boolean"));
+            }
+            let chosen = s.ds()?.guide.filter(|(o, _)| *o == owner);
+            let list = s.doc_mut()?.get_mut(owner)?.guides_mut();
+            let before = list.len();
+            let mut next = None;
+            let mut index = 0;
+            let mut kept = 0;
+            list.retain(|g| {
+                let keep = axis.is_some_and(|v| v != g.vertical);
+                if keep && chosen == Some((owner, index)) {
+                    next = Some((owner, kept));
+                }
+                kept += usize::from(keep);
+                index += 1;
+                keep
+            });
+            if chosen.is_some() {
+                s.ds_mut()?.guide = next;
+            }
+            Ok(json!({"ok":true, "removed":before-kept}))
         }),
     ]
 }

@@ -35,7 +35,7 @@ fn latest() -> Option<String> {
     let mut res = agent.get(API).header("User-Agent", "Figme-release-check").call().ok()?;
     let data = res.body_mut().with_config().limit(1024 * 1024).read_json().ok()?;
     // Beta build numbers are independent of the stable version.
-    candidate(&data, env!("CARGO_PKG_VERSION"))
+    candidate(&data, match option_env!("FIGME_BETA_VERSION") { Some(v) => v, None => env!("CARGO_PKG_VERSION") })
 }
 
 // Atomic across concurrent windows and launches. Only claim when foregrounded.

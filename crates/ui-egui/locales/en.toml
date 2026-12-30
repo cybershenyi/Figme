@@ -8,6 +8,13 @@
 name = "English"
 
 [ui]
+"Smooth brush" = "Smooth brush"
+"Remove solid background…" = "Remove solid background…"
+"Select image layers first" = "Select image layers first"
+"Use a still image with a uniform border. Higher tolerance removes more similar colours." = "Use a still image with a uniform border. Higher tolerance removes more similar colours."
+"Colour tolerance" = "Colour tolerance"
+"Clear matching colours inside letters and shapes" = "Clear matching colours inside letters and shapes"
+"Remove background" = "Remove background"
 "General" = "General"
 "Collaboration" = "Collaboration"
 "Files" = "Files"

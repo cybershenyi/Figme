@@ -18,6 +18,7 @@ pub mod ops;
 mod pen_wobble_tests;
 pub(crate) mod point_snap;
 mod pointer;
+mod polish;
 #[cfg(test)]
 mod position_tests;
 #[cfg(test)]
@@ -62,12 +63,13 @@ pub enum VTool {
     Lasso,
     Cut,
     Eraser,
+    Smooth,
     /// Variable width: width points along the stroke.
     Width,
 }
 
 impl VTool {
-    pub const ALL: [VTool; 8] = [VTool::Move, VTool::Pen, VTool::Bend, VTool::Paint, VTool::Lasso, VTool::Cut, VTool::Eraser, VTool::Width];
+    pub const ALL: [VTool; 9] = [VTool::Move, VTool::Pen, VTool::Bend, VTool::Paint, VTool::Lasso, VTool::Cut, VTool::Eraser, VTool::Smooth, VTool::Width];
     pub fn id(self) -> &'static str {
         match self {
             VTool::Move => "move",
@@ -77,6 +79,7 @@ impl VTool {
             VTool::Lasso => "lasso",
             VTool::Cut => "cut",
             VTool::Eraser => "eraser",
+            VTool::Smooth => "smooth",
             VTool::Width => "width",
         }
     }
@@ -92,6 +95,7 @@ impl VTool {
             VTool::Lasso => "Lasso",
             VTool::Cut => "Cut",
             VTool::Eraser => "Eraser",
+            VTool::Smooth => "Smooth brush",
             VTool::Width => "Variable width",
         }
     }
@@ -105,6 +109,7 @@ impl VTool {
             VTool::Lasso => "Q",
             VTool::Cut => "X",
             VTool::Eraser => "Shift+E",
+            VTool::Smooth => "",
             VTool::Width => "Shift+W",
         }
     }
@@ -1102,7 +1107,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "widthPoints": width_handles(doc, &ve, 1.0), "widthPoint": ve.width_point, "layers": layers, "others": others,
                 "handles": ve.handles, "regions": ve.regions, "regionVertices": ve.region_vertices, "regionHover": ve.region_hover}))
         }),
-        spec!("vector.edit.tool", "Vector edit tool", "{tool: move|pen|bend|paint|lasso|cut|eraser|width}", false, |s, p| {
+        spec!("vector.edit.tool", "Vector edit tool", "{tool: move|pen|bend|paint|lasso|cut|eraser|smooth|width}", false, |s, p| {
             editing(s)?;
             let t = string(p, "tool").and_then(|t| VTool::from_id(&t)).ok_or_else(|| bad("vector.edit.tool", "unknown tool"))?;
             set_tool(s, t)?;
@@ -1439,6 +1444,35 @@ pub fn specs() -> Vec<CommandSpec> {
             })?;
             Ok(json!({"vertices": ends}))
         }
+        ),
+        spec!(
+            "vector.edit.smoothBrush",
+            "Smooth brush",
+            "{points: [[x,y], ...] (page), radius? (page units, default 18)} — soften the active vector along a brush stroke",
+            true,
+            |s, p| {
+                let cmd = "vector.edit.smoothBrush";
+                let ve = editing(s)?;
+                let w = s.doc()?.world_transform(ve.id);
+                let scale = w.determinant().abs().sqrt();
+                let r = if p.get("radius").is_some() { req_num(cmd, p, "radius")? } else { 18. };
+                if !(0.01..=1e5).contains(&r) || scale < 1e-9 { return Err(bad(cmd, "invalid radius or transform")); }
+                let points = p["points"].as_array().ok_or_else(|| bad(cmd,"expected points"))?;
+                let mut net = network(s.doc()?,ve.id).ok_or_else(|| bad(cmd,"expected a vector"))?.clone();
+                if points.is_empty() || points.len()>4096 || points.len().saturating_mul(net.segments.len())>8_000_000 {
+                    return Err(bad(cmd,"use a non-empty stroke of fewer points"));
+                }
+                let mut last = None;
+                let mut changed = false;
+                for xy in points {
+                    let (Some(x),Some(y)) = (xy[0].as_f64(),xy[1].as_f64()) else {return Err(bad(cmd,"expected [x,y]"));};
+                    let q = w.inverse()*Point::new(x,y);
+                    changed |= polish::stroke(&mut net,last.unwrap_or(q),q,r/scale);
+                    last = Some(q);
+                }
+                if changed {edit(s.doc_mut()?,ve.id,|n| *n=net)?;}
+                Ok(json!({"changed":changed}))
+            }
         ),
         spec!(
             "vector.edit.erase",

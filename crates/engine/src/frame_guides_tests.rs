@@ -95,3 +95,16 @@ fn frame_guides_are_saved_and_copied_with_the_frame() {
     assert_ne!(copy, frame);
     assert_eq!(guides(&s, copy), vec![(false, 12.0)]);
 }
+
+#[test]
+fn clearing_an_axis_preserves_other_guides_and_selection() {
+    let (mut s, frame, _) = setup();
+    for vertical in [false, true] {
+        s.execute("guide.add", &json!({"frame":frame, "vertical":vertical, "offset": 20})).unwrap();
+    }
+    s.execute("guide.select", &json!({"frame":frame,"index":1})).unwrap();
+    s.execute("guide.clear", &json!({"frame":frame,"vertical":false})).unwrap();
+    assert_eq!(s.ds().unwrap().selected_guide(), Some((frame,0)));
+    assert!(s.execute("guide.clear",&json!({"frame":frame,"vertical":"wrong"})).is_err());
+    assert_eq!(guides(&s,frame),vec![(true,20.)]);
+}

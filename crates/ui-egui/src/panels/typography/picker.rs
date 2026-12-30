@@ -255,8 +255,12 @@ fn picker(
                     Filter::ToDownload => Some(Vec::new()),
                 };
                 let linked = crate::font_links::lookup(ui.ctx(), &ql);
-                let matches: Vec<String> =
-                    listed.as_deref().unwrap_or(&all).iter().filter(|f| ql.is_empty() || f.to_lowercase().contains(&ql) || crate::font_links::chinese_label(f).is_some_and(|s| s.to_lowercase().contains(&ql)) || linked.contains(&crate::font_links::key(f))).cloned().collect();
+                let matches: Vec<String> = listed.as_deref().unwrap_or(&all).iter().filter(|f| {
+                    ql.is_empty() || f.to_lowercase().contains(&ql)
+                        || crate::font_links::chinese_label(f).is_some_and(|s| s.to_lowercase().contains(&ql))
+                        || (f.starts_with("PDF-") && crate::font_links::document_label(doc, f).to_lowercase().contains(&ql))
+                        || linked.contains(&crate::font_links::key(f))
+                }).cloned().collect();
                 let in_store = match filter {
                     Filter::All if store && !ql.is_empty() => downloadable(ui, &ql, all.len()),
                     Filter::ToDownload => downloadable(ui, &ql, all.len()),
@@ -379,7 +383,8 @@ fn picker(
                                 let dim = if hovered { t.accent_on } else { t.text_tertiary };
                                 ui.painter().text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, source, regular(10.5), dim);
                             }
-                            let label = crate::font_links::display_name(f);
+                            let shown = crate::font_links::document_label(doc, f);
+                            let label = shown.as_ref();
                             let preview = if in_store || label != f.as_str() { None } else { crate::font_preview::family(ui.ctx(), f, 13.0, &mut budget) };
                             match preview {
                                 Some(tex) => {
