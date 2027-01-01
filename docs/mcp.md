@@ -532,8 +532,9 @@ whatever FigCraft's settings say, as above.
   Fill section lists them. A presented prototype names each image fill that shows (not hidden, not
   fully transparent, not a mask that only masks, not cut away by a clipping frame or the edge of
   the player; on a text, the fills its characters show) by its alt text for screen readers, one node
-  per fill; an image without any is decoration and isn't read. A board, which isn't presented, is
-  read the same way on its canvas, for the images in view. The Design panel
+  per fill; a layer whose shown images have none is one image named by its layer name (an unnamed
+  layer by its kind). A board, which isn't presented, reads its images in view on its canvas by
+  their alt text only: one without any is decoration and isn't read. The Design panel
   shows it as the Alt text field under an image fill's row.
   `image.crop {ids?, index?}` (one layer) switches its top visible image fill (or fill `index`) to
   Crop, keeping the picture where it was, and returns `{id, index}`; the app also enters crop mode
@@ -1779,6 +1780,10 @@ on; `key` resolves keys the way the canvas does. Commands behind keys:
   off by default, when the wheel only scrolls the panels. A field without the keyboard never takes
   the wheel (#286).
 - `pref.importAssetsAsGroups {on?}` toggles importing SVG artwork as groups. It defaults to off.
+- `pref.importAssetsAtZoom {on?}`: images and SVGs added with `file.import` (dropped, pasted or
+  placed with a click in the window) and SVGs pasted to replace a layer take their own size on the screen at the current zoom instead
+  of on the canvas: a 200 px image is 400 px wide on the canvas at 50%. A given `width`, `drag` or
+  `target` wins, and `image.place` never scales. Off by default (#4286).
 - `pref.showNewMasks {on?}` makes new masks start with **Show mask** enabled. Defaults to off.
 - `pref.shapeColorFromSelection {on?}`: New shapes use the selected layer's color (off by
   default). On, rectangles, ellipses, polygons and stars drawn or clicked with their tools take the
@@ -2309,6 +2314,8 @@ most when it can't be reached).
   alignment, layout grids, export settings and prototype interactions; nested instances swap
   (`component`) and take property values (`props`). Each stays when the main changes that property
   and goes with `component.resetOverride {id, group}` or `component.resetInstance`.
+  An imported vector's edge strokes (`segmentStrokes`) reset separately from the layer stroke
+  (`strokes`). They follow the main's points and handles while the edges still match.
 - **What it doesn't**: moving, rotating, resizing or re-constraining a layer inside an instance,
   its resizing (hug / fill / min / max), the auto layout direction and other auto layout settings,
   and adding, removing or reordering layers (outside slots) are refused (nothing changes); resize
@@ -3812,12 +3819,20 @@ turned off 0°.
   `edit.duplicate` steps out the next one as far again. Copies placed by an auto layout set no
   step; explicit `dx`/`dy` always win.
 - **Adding a frame beside a frame**: `frame.addBeside {id?, empty?}` → `{id}` puts a copy of a frame
-  placed on the page (`edit.duplicate`) to its right, at the gap to its nearest neighbour in its row
-  (the one on its right, else on its left, else 100), and selects it; the layers to its right that
-  share its row move right by its width plus that gap, all one undo step. Hidden layers neither set
-  the gap nor move; a locked layer in the way, or a layer that stays (it starts left of the
-  frame's right edge) but reaches into the new frame's place, refuses it (Disabled). `empty: true`
-  makes an empty frame there instead, with the frame's size and turn. In the app, a
+  placed on the page (`edit.duplicate`) to its right and selects it. It goes in the first clear part
+  of its row that holds it, before the next frame, section or layer at least half its width, at the
+  spacing of the frames around (the least gap; at most 100, unless the gaps are even and
+  narrower than the frame) or in the middle with less, and nothing moves. Without such a part it goes where the least moving makes room, and
+  each layer in its way moves right only as far as it must: the gaps further on shrink to that
+  spacing first, and to less only where a locked layer leaves no more. Up to 10 is kept beside a
+  note. Notes before the copy stay, and with only notes on its right it goes past
+  them. With nothing on its right it goes at the gap to its nearest neighbour on the left, else 100.
+  Layers that stick out of a frame that doesn't clip count too, those of the copy included.
+  Neither the copy nor what moves lands on a layer of another row, unless something would have to go
+  further for it than the frame's width and the gap beside it. It is one undo step. Hidden layers
+  neither set the gap nor move; a locked layer that would have to move, or a layer that stays (it
+  starts left of the frame's right edge) but reaches into the new frame's place, refuses it
+  (Disabled). `empty: true` makes an empty frame there instead, with the frame's size and turn. In the app, a
   "+" right of a hovered, visible, unlocked frame on the page does it with a click, and with Alt
   held the empty frame; Dev Mode shows no "+".
 - **Scale tool** (`tool.scale`, K): dragging a selection handle with `pointer` scales everything by

@@ -22,6 +22,7 @@ fn blend(b: pdf::BlendMode) -> &'static str {
 }
 #[derive(Clone)]
 struct Line {
+    ink_end: f64,
     m: Affine,
     size: f64,
     attrs: String,
@@ -114,6 +115,17 @@ struct Page {
     overflow: bool,
     has_text: bool,
 }
+fn latin_fallback(c: char) -> Option<&'static str> {
+    if c <= '\u{024f}' || matches!(c as u32, 0x2000..=0x206f | 0x20ac) {
+        for family in ["Helvetica Neue", "Arial", "Helvetica", "Inter"] {
+            if figcraft_text::fontdb::find_face(family,"Regular").is_some_and(|face|face.glyph_for(c)!=0) {
+                return Some(family);
+            }
+        }
+    }
+    ai_fallback(c)
+}
+
 fn ai_fallback(c: char) -> Option<&'static str> {
     if c.is_control() || c == char::REPLACEMENT_CHARACTER { return None; }
     ["SimSun","宋体","Songti SC","Noto Serif CJK SC","Noto Sans CJK SC"].into_iter().find(|family| {
@@ -396,7 +408,7 @@ impl<'a> Device<'a> for Page {
                     unicode = Some(BfString::Char(c));
                     original = Some(subset.face.family.clone());
                 } else if mapped.is_some() && !subset.reverse.is_empty() {
-                    if let Some(family) = mapped.and_then(ai_fallback) {
+                    if let Some(family) = mapped.and_then(if self.ai {ai_fallback} else {latin_fallback}) {
                         if self.ai || self.replace_missing {
                             replacement = Some(family);
                         } else {
@@ -455,7 +467,7 @@ impl<'a> Device<'a> for Page {
                 } else {
                     let face = self.fonts.entry(o.font_cache_key()).or_insert_with(|| {
                         let data = o.font_data();
-                        let name = data.as_ref().and_then(|f| f.postscript_name.as_deref()).unwrap_or("Helvetica");
+                        let name = data.as_ref().and_then(|f| f.postscript_name.as_deref()).or_else(||self.font_names.get(&o.font_cache_key()).map(String::as_str)).unwrap_or("Helvetica");
                         let name = name.rsplit('+').next().unwrap_or(name).trim_end_matches("-Identity-H");
                         let name = match name {
                             "黑体" | "SimHei,Regular" => "SimHei",
@@ -464,8 +476,10 @@ impl<'a> Device<'a> for Page {
                         let canonical = name.strip_prefix(".PingFang-SC-").map(|style| format!("PingFangSC-{style}"));
                         let name = canonical.as_deref().unwrap_or(name);
                         let family = name.split('-').next().unwrap_or(name).trim_end_matches("PSMT").trim_end_matches("PS");
-                        let family = figcraft_text::fontdb::postscript_face(name)
-                            .map(|f| f.0)
+                        let times = matches!(name, "Times-Roman"|"Times-Italic"|"Times-Bold"|"Times-BoldItalic");
+                        let family = times.then(|| ["Times","Times New Roman","Liberation Serif","Noto Serif"].into_iter()
+                            .find(|f|figcraft_text::fontdb::find_face(f,"Regular").is_some()).map(str::to_owned)).flatten()
+                            .or_else(||figcraft_text::fontdb::postscript_face(name).map(|f|f.0))
                             .or_else(|| super::load::installed_family(family, &figcraft_text::fontdb::family_names()))
                             .unwrap_or_else(|| family.to_owned());
                         let family = if !(family == "Heiti" && !data.as_ref().is_some_and(|f| f.embedded))
@@ -478,6 +492,7 @@ impl<'a> Device<'a> for Page {
                             "Noto Sans CJK SC".to_string()
                         };
                         let weight = match name {
+                            "Times-Bold" | "Times-BoldItalic" => 700,
                             "PingFangSC-Thin" => 200,
                             "PingFangSC-Ultralight" => 100,
                             "PingFangSC-Light" => 300,
@@ -485,19 +500,21 @@ impl<'a> Device<'a> for Page {
                             "PingFangSC-Semibold" => 600,
                             _ => data.as_ref().and_then(|f| f.weight).unwrap_or(400),
                         };
-                        let style = if data.as_ref().is_some_and(|f| f.is_italic) { "italic" } else { "normal" };
+                        let style = if matches!(name,"Times-Italic"|"Times-BoldItalic") || data.as_ref().is_some_and(|f| f.is_italic) { "italic" } else { "normal" };
                         format!(r#"font-family="{}" font-weight="{weight}" font-style="{style}""#, xml(&family))
                     });
                     let mut face = face.clone();
                     if self.substitutes.contains_key(&o.font_cache_key()) && o.font_data().is_some_and(|f| f.embedded) {
                         let path = o.outline();
-                        let fallback = text.chars().next().and_then(ai_fallback);
+                        let fallback = text.chars().next().and_then(if self.ai {ai_fallback} else {latin_fallback});
                         if !self.ai && let Some(family) = fallback {
                             self.missing_font.get_or_insert_with(|| (self.substitutes[&o.font_cache_key()].clone(),family));
                         }
                         if (self.ai || self.replace_missing) && let Some(family) = fallback {
                             replacement = Some(family);
-                            face = format!(r#"font-family="{family}""#);
+                            let name=&self.substitutes[&o.font_cache_key()];
+                            let weight=if name.contains("Bold"){700}else if name.contains("Light"){300}else{400};
+                            face = format!(r#"font-family="{family}" font-weight="{weight}""#);
                         } else if !path.is_empty() {
                             self.mark("已保留原字形轮廓，此处不能直接改字".into(), m.transform_rect_bbox(path.bounding_box()));
                             self.draw_path(
@@ -546,6 +563,7 @@ impl<'a> Device<'a> for Page {
             if l.attrs == attrs
                 && (l.size - size).abs() < 0.02
                 && (across - if rotated { lx } else { ly }).abs() < size * 0.08
+                && (text.trim().is_empty() || along - l.ink_end < size * 0.95)
                 && (-0.26..0.56).contains(&gap)
                 && (rotated || (a > 0. && b.abs() < 0.00001))
                 && l.m.as_coeffs()[..4] == norm.as_coeffs()[..4]
@@ -555,6 +573,7 @@ impl<'a> Device<'a> for Page {
                 }
                 l.text.push_str(&text);
                 l.end = along + width;
+                if !text.trim().is_empty() { l.ink_end = l.end; }
                 if matches!(mode, pdf::GlyphDrawMode::Fill) {
                     self.fill_lines.insert(key, next - 1);
                 }
@@ -564,7 +583,7 @@ impl<'a> Device<'a> for Page {
         if matches!(mode, pdf::GlyphDrawMode::Fill) {
             self.fill_lines.insert(key, next);
         }
-        self.lines.push(Line { m: norm, size, attrs, stroke: String::new(), end: along + width, text });
+        self.lines.push(Line { ink_end: along+width, m: norm, size, attrs, stroke: String::new(), end: along + width, text });
     }
     fn draw_image(&mut self, img: pdf::Image<'a, '_>, m: Affine) {
         if self.full() {
@@ -874,7 +893,29 @@ pub(super) fn import(s: &mut Session, bytes: &[u8], stem: &str, kind: Source, mu
                 pdf::InterpreterSettings::default(),
             )
         };
-        let mut dev = Page { ai, replace_missing: replace_fonts == Some(true), ..Page::default() };
+        // Standard Type 1 faces have no embedded program. Resolve the resource
+        // by dictionary key, never by a page-global guess or a subset prefix.
+        use craft_pdf::syntax::object::{Dict,Name};
+        use pdf::CacheKey;
+        let mut standard = HashMap::new();
+        let mut scope = page.raw().clone();
+        for _ in 0..32 {
+            if let Some(resources) = scope.get::<Dict<'_>>(b"Resources") {
+                if let Some(fonts) = resources.get::<Dict<'_>>(b"Font") {
+                    for key in fonts.keys().take(4096) {
+                        let Some(font) = fonts.get::<Dict<'_>>(key) else {continue};
+                        let Some(name) = font.get::<Name<'_>>(b"BaseFont") else {continue};
+                        if name.as_ref().len() <= 128 {
+                            standard.insert(font.cache_key(),String::from_utf8_lossy(name.as_ref()).into_owned());
+                        }
+                    }
+                }
+                break;
+            }
+            let Some(parent) = scope.get::<Dict<'_>>(b"Parent") else {break};
+            scope=parent;
+        }
+        let mut dev = Page { font_names: standard, ai, replace_missing: replace_fonts == Some(true), ..Page::default() };
         craft_pdf::interpret_page(page, &mut make_ctx(), &mut dev).map_err(|e| err(e.to_string()))?;
         // Replay only when a missing character table was actually reconstructed.
         let mut repaired = false;

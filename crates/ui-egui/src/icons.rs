@@ -103,6 +103,8 @@ icons! {
     DistributeH,
     DistributeV,
     Rotate,
+    /// Rotate 90° clockwise: a rounded square with a quarter-turn arc arrow above-right.
+    Rotate90,
     FlipH,
     FlipV,
     CornerRadius,
@@ -151,6 +153,8 @@ icons! {
     Opacity,
     Blend,
     QuickExport,
+    /// Contrast checker: a circle with diagonal hatching in the lower-right half.
+    Contrast,
     Export,
     StrokeIcon,
     Fill,

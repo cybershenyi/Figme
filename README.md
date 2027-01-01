@@ -2,6 +2,19 @@
 
 Figme 是基于 [FigCraft](https://github.com/storytold/figcraft) 的开源桌面设计工具，优化了界面、PDF 导入导出、画板编辑等多处细节，提升了对中文 PDF 的兼容性。我还加入了 AI 位图编辑、选区修复和类似 Photoshop 的动作录制与回放功能。
 
+## 0.21.21 · PDF 字体识别与分栏优化
+
+### Figme
+
+- **金融类 PDF 字体识别**　改善 Times 常规、粗体、斜体和粗斜体的识别。缺少字体时，英文和数字优先匹配本机西文字体。
+- **分栏编辑**　同一行里相隔较远的代码和姓名等字段会拆成独立文本图层，方便分别修改。
+
+### 上游 FigCraft
+
+- **矢量编辑**　支持分段描边，改善拆分带孔图形时的处理。感谢 [Barzabel](https://github.com/storytold/figcraft/pull/4245) 和 [barust-a](https://github.com/storytold/figcraft/pull/4338)。
+- **拾色器**　优化调色板和布局，保留 Hex 与 HSB 双行输入。感谢 [hi-jpg-star](https://github.com/storytold/figcraft/pull/4364)。
+- **原型图片**　使用图层名称命名图片，方便查找。感谢 [storytold](https://github.com/storytold/figcraft/pull/4397)。
+
 ## 0.21.20 · PDF 字体识别与矢量编辑
 
 - **PDF 兼容性**　提升部分金融类 PDF 的文字和细线显示效果，支持查看嵌入字体名称、保留原字形或替换为本机宋体。
