@@ -9,9 +9,9 @@
 
 ### 上游 FigCraft
 
-- **矢量编辑**　支持分段描边，改善拆分带孔图形时的处理。感谢 [Barzabel](https://github.com/storytold/figcraft/pull/4245) 和 [barust-a](https://github.com/storytold/figcraft/pull/4338)。
-- **拾色器**　优化调色板和布局，保留 Hex 与 HSB 双行输入。感谢 [hi-jpg-star](https://github.com/storytold/figcraft/pull/4364)。
-- **原型图片**　使用图层名称命名图片，方便查找。感谢 [storytold](https://github.com/storytold/figcraft/pull/4397)。
+- **矢量编辑**　支持分段描边，改善拆分带孔图形时的处理。感谢 Barzabel（#4245） 和 barust-a（#4338）。
+- **拾色器**　优化调色板和布局，保留 Hex 与 HSB 双行输入。感谢 hi-jpg-star（#4364）。
+- **原型图片**　使用图层名称命名图片，方便查找。感谢 storytold（#4397）。
 
 ## 0.21.20 · PDF 字体识别与矢量编辑
 
